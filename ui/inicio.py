@@ -1,0 +1,61 @@
+import customtkinter as ctk
+
+from ui import graficos, tema
+
+
+class ZonaInicio(ctk.CTkFrame):
+    """Caja central de la pantalla de inicio (cuando aún no hay un PDF abierto)."""
+
+    ANCHO = 400
+    ALTO = 270
+    RADIO = 16
+
+    def __init__(self, master, al_hacer_clic):
+        super().__init__(
+            master,
+            width=self.ANCHO,
+            height=self.ALTO,
+            corner_radius=self.RADIO,
+            fg_color=tema.ZONA,
+        )
+        self._al_hacer_clic = al_hacer_clic
+
+        self._borde = ctk.CTkLabel(
+            self,
+            text="",
+            image=graficos.borde_punteado(
+                self.ANCHO, self.ALTO, self.RADIO, tema.BORDE_PUNTEADO
+            ),
+        )
+        self._borde.place(x=0, y=0)
+
+        self._icono = ctk.CTkLabel(
+            self,
+            text="",
+            image=graficos.crear_icono("archivo_mas", 56, tema.ICONO_ZONA, grosor=1.6),
+        )
+        self._icono.place(relx=0.5, rely=0.32, anchor="center")
+
+        self._titulo = ctk.CTkLabel(
+            self,
+            text="Abre un PDF para empezar",
+            font=ctk.CTkFont(size=18),
+            text_color=tema.TEXTO,
+        )
+        self._titulo.place(relx=0.5, rely=0.58, anchor="center")
+
+        self._detalle = ctk.CTkLabel(
+            self,
+            text="Haz clic aquí o usa el botón Abrir PDF",
+            font=ctk.CTkFont(size=13),
+            text_color=tema.TEXTO_SUAVE,
+            wraplength=340,
+        )
+        self._detalle.place(relx=0.5, rely=0.70, anchor="center")
+
+        for widget in (self, self._borde, self._icono, self._titulo, self._detalle):
+            widget.bind("<Button-1>", lambda _evento: self._al_hacer_clic())
+            try:
+                widget.configure(cursor="hand2")
+            except Exception:
+                pass  # el cursor es solo un detalle visual

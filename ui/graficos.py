@@ -1,0 +1,198 @@
+"""Recursos gráficos dibujados con Pillow: iconos y borde punteado.
+
+Todo se dibuja en código. Así no hace falta descargar iconos ni leer
+archivos de disco, y funciona igual dentro del .exe.
+"""
+import math
+
+import customtkinter as ctk
+from PIL import Image, ImageDraw
+
+ESCALA = 4
+
+COLOR_ICONO = "#1F2937"
+COLOR_ICONO_DESACTIVADO = "#B5BAC4"
+
+
+
+class _Pincel:
+    """Dibuja sobre una cuadrícula de 24 x 24 unidades, como los iconos Lucide."""
+
+    def __init__(self, tam, color, grosor):
+        self.px = tam * ESCALA
+        self.u = self.px / 24
+        self.color = color
+        self.w = max(1, round(grosor * self.u))
+        self.img = Image.new("RGBA", (self.px, self.px), (0, 0, 0, 0))
+        self.d = ImageDraw.Draw(self.img)
+
+    def _escala(self, puntos):
+        return [(x * self.u, y * self.u) for x, y in puntos]
+
+    def _punta(self, x, y):
+        r = self.w / 2
+        self.d.ellipse([x - r, y - r, x + r, y + r], fill=self.color)
+
+    def linea(self, puntos):
+        pts = self._escala(puntos)
+        self.d.line(pts, fill=self.color, width=self.w, joint="curve")
+        for x, y in (pts[0], pts[-1]):
+            self._punta(x, y)
+
+    def circulo(self, cx, cy, r):
+        u = self.u
+        self.d.ellipse(
+            [(cx - r) * u, (cy - r) * u, (cx + r) * u, (cy + r) * u],
+            outline=self.color,
+            width=self.w,
+        )
+
+    def rectangulo(self, x0, y0, x1, y1, radio):
+        u = self.u
+        self.d.rounded_rectangle(
+            [x0 * u, y0 * u, x1 * u, y1 * u],
+            radius=radio * u,
+            outline=self.color,
+            width=self.w,
+        )
+
+    def arco(self, cx, cy, r, inicio, fin):
+        u = self.u
+        self.d.arc(
+            [(cx - r) * u, (cy - r) * u, (cx + r) * u, (cy + r) * u],
+            start=inicio,
+            end=fin,
+            fill=self.color,
+            width=self.w,
+        )
+        for ang in (inicio, fin):
+            a = math.radians(ang)
+            self._punta((cx + r * math.cos(a)) * u, (cy + r * math.sin(a)) * u)
+
+    def flecha(self, x, y, direccion, largo=3.6):
+        """Punta de flecha en (x, y) apuntando hacia `direccion` (radianes)."""
+        atras = direccion + math.pi
+        for desvio in (0.75, -0.75):
+            a = atras + desvio
+            self.linea([(x, y), (x + largo * math.cos(a), y + largo * math.sin(a))])
+
+
+def _carpeta(p):
+    p.rectangulo(3, 8, 21, 19, 2)
+    p.linea([(3, 8), (3, 6.6), (4.4, 5), (9, 5), (11, 8)])
+
+
+def _unir(p):
+    p.linea([(6, 3), (6, 15)])
+    p.circulo(6, 18, 3)
+    p.circulo(18, 6, 3)
+    p.linea([(18, 9), (18, 11), (16.6, 13), (14, 14.1), (9, 14.7), (6, 15)])
+
+
+def _dividir(p):
+    p.linea([(12, 4), (12, 20)])
+    p.linea([(4, 8), (8, 12), (4, 16)])
+    p.linea([(20, 8), (16, 12), (20, 16)])
+
+
+def _rotar(p):
+    cx, cy, r = 12, 12, 8
+    fin = 262
+    p.arco(cx, cy, r, -30, fin)
+    a = math.radians(fin)
+    tangente = a + math.pi / 2
+    # La punta se adelanta un poco sobre el arco para que se lea como flecha.
+    x = cx + r * math.cos(a) + 1.2 * math.cos(tangente)
+    y = cy + r * math.sin(a) + 1.2 * math.sin(tangente)
+    p.flecha(x, y, tangente, largo=4.4)
+
+
+def _guardar(p):
+    p.rectangulo(4, 4, 20, 20, 2)
+    p.linea([(8, 4), (8, 8.5), (15, 8.5), (15, 4)])
+    p.rectangulo(7, 14, 17, 20, 1)
+
+
+def _archivo_mas(p):
+    p.linea([(14, 3), (7, 3), (5, 5), (5, 19), (7, 21), (12, 21)])
+    p.linea([(14, 3), (19, 8), (19, 12)])
+    p.linea([(14, 3), (14, 8), (19, 8)])
+    p.linea([(18, 15), (18, 21)])
+    p.linea([(15, 18), (21, 18)])
+
+
+_ICONOS = {
+    "carpeta": _carpeta,
+    "unir": _unir,
+    "dividir": _dividir,
+    "rotar": _rotar,
+    "guardar": _guardar,
+    "archivo_mas": _archivo_mas,
+}
+
+
+def imagen_icono(nombre, tam=20, color=COLOR_ICONO, grosor=2.0):
+    """Devuelve el icono como imagen de Pillow (con transparencia)."""
+    pincel = _Pincel(tam, color, grosor)
+    _ICONOS[nombre](pincel)
+    return pincel.img
+
+
+def crear_icono(nombre, tam=20, color=COLOR_ICONO, grosor=2.0):
+    """Devuelve el icono listo para usar en un widget de CustomTkinter."""
+    img = imagen_icono(nombre, tam, color, grosor)
+    return ctk.CTkImage(light_image=img, size=(tam, tam))
+
+
+# --------------------------------------------------------- borde punteado
+
+def _camino_rect_redondeado(x0, y0, x1, y1, r, paso):
+    pts = []
+
+    def recta(ax, ay, bx, by):
+        n = max(1, int(math.hypot(bx - ax, by - ay) / paso))
+        for i in range(n):
+            t = i / n
+            pts.append((ax + (bx - ax) * t, ay + (by - ay) * t))
+
+    def arco(cx, cy, a0, a1):
+        n = max(1, int(r * math.pi / 2 / paso))
+        for i in range(n):
+            a = math.radians(a0 + (a1 - a0) * i / n)
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+
+    recta(x0 + r, y0, x1 - r, y0)
+    arco(x1 - r, y0 + r, -90, 0)
+    recta(x1, y0 + r, x1, y1 - r)
+    arco(x1 - r, y1 - r, 0, 90)
+    recta(x1 - r, y1, x0 + r, y1)
+    arco(x0 + r, y1 - r, 90, 180)
+    recta(x0, y1 - r, x0, y0 + r)
+    arco(x0 + r, y0 + r, 180, 270)
+    pts.append(pts[0])
+    return pts
+
+
+def borde_punteado(ancho, alto, radio=16, color="#B4BAC4", grosor=1.5, trazo=6, hueco=5):
+    """Borde punteado con esquinas redondeadas (fondo transparente)."""
+    s = ESCALA
+    W, H = ancho * s, alto * s
+    margen = grosor * s
+    pts = _camino_rect_redondeado(margen, margen, W - margen, H - margen, radio * s, paso=s)
+
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    ancho_linea = max(1, round(grosor * s))
+    periodo = (trazo + hueco) * s
+    acumulado = 0.0
+    previo = pts[0]
+    for p in pts[1:]:
+        if (acumulado % periodo) < trazo * s:
+            d.line([previo, p], fill=color, width=ancho_linea)
+            r = ancho_linea / 2
+            d.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=color)
+        acumulado += math.hypot(p[0] - previo[0], p[1] - previo[1])
+        previo = p
+    return ctk.CTkImage(light_image=img, size=(ancho, alto))
+
+
