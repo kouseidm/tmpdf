@@ -1,4 +1,4 @@
-# TMPDF
+# TmPDF
 
 Editor y herramientas de PDF 100 % locales, sin subir archivos a ningún servidor. Hecho en Python para Windows 11.
 
