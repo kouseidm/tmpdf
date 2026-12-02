@@ -9,8 +9,14 @@ from collections import OrderedDict
 
 import customtkinter as ctk
 from PIL import Image, ImageTk
+from tkinter import colorchooser, messagebox
 
-from ui import tema
+from core.anotaciones import COLOR_POR_DEFECTO, COLORES
+from core.documento import ErrorPDF
+from core.texto import COLORES_TEXTO, FAMILIAS, EstiloTexto
+from ui import graficos, tema
+from ui.herramienta_marcado import HerramientaMarcado
+from ui.herramienta_texto import HerramientaTexto
 
 PX_POR_PUNTO = 96 / 72  # 100 % = tamaño en pantalla a 96 ppp (como otros visores)
 ZOOM_MIN, ZOOM_MAX = 0.25, 4.0
@@ -21,6 +27,13 @@ MARGEN = 16        # espacio alrededor de las páginas
 SEPARACION = 14    # espacio entre páginas
 ANCHO_MINIATURA = 112
 ETIQUETA = 20      # alto reservado para el número bajo cada miniatura
+HERRAMIENTAS = (
+    ("resaltar", "Resaltar"),
+    ("subrayar", "Subrayar"),
+    ("tachar", "Tachar"),
+    ("texto", "Texto"),
+)
+TAMANOS_TEXTO = ("8", "10", "12", "14", "16", "18", "24", "32", "48", "72")
 RESERVA_MAX = 8    # páginas ya dibujadas que se guardan por si el usuario vuelve
 
 
@@ -167,6 +180,30 @@ class _ColumnaPaginas(tk.Canvas):
         elif abajo > top + alto:
             self.mover_a_y(abajo - alto)
 
+    def ubicar(self, x, y, indice=None):
+        """Dónde cae el punto (x, y) del canvas: (página, x_local, y_local) en píxeles.
+
+        Sin `indice` devuelve None si el punto no cae sobre ninguna página.
+        Con `indice` mide respecto a esa página aunque el punto quede fuera de ella.
+        """
+        if not self._tams:
+            return None
+        i = self.pagina_en(y) if indice is None else indice
+        ancho, alto = self._tams[i]
+        x0 = self._ancho_region / 2 - ancho / 2  # igual que en _crear
+        y0 = self._ys[i]
+        if indice is None and not (x0 <= x <= x0 + ancho and y0 <= y <= y0 + alto):
+            return None
+        return i, x - x0, y - y0
+
+    def refrescar(self, i) -> None:
+        """Vuelve a dibujar la página `i` (por ejemplo después de marcar texto)."""
+        if i in self._items:
+            _foto, ids = self._items.pop(i)
+            self.delete(*ids)
+        self._reserva.pop(i, None)
+        self._dibujar()
+
     # ------------------------------------------------------------ dibujo
 
     def _color_borde(self, i):
@@ -296,10 +333,13 @@ class VistaDocumento(ctk.CTkFrame):
         self._trabajos = {}
 
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(3, weight=1)
 
         self._crear_barra(nombre)
+        self._crear_herramientas()
+        self._crear_barra_texto()
         self._crear_cuerpo()
+        self._actualizar_herramientas()
 
         self.miniaturas.definir_tamanos(self._tams_miniaturas())
         self.miniaturas.terminar_cambio()
@@ -335,7 +375,7 @@ class VistaDocumento(ctk.CTkFrame):
 
     def _crear_barra(self, nombre) -> None:
         barra = ctk.CTkFrame(self, height=44, corner_radius=8, fg_color=tema.BARRA)
-        barra.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        barra.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         barra.pack_propagate(False)
 
         # Lo de la derecha se empaqueta primero para que el nombre ceda espacio si falta.
@@ -376,7 +416,7 @@ class VistaDocumento(ctk.CTkFrame):
 
     def _crear_cuerpo(self) -> None:
         cuerpo = ctk.CTkFrame(self, fg_color="transparent")
-        cuerpo.grid(row=1, column=0, sticky="nsew")
+        cuerpo.grid(row=3, column=0, sticky="nsew")
         cuerpo.grid_columnconfigure(1, weight=1)
         cuerpo.grid_rowconfigure(0, weight=1)
 
@@ -430,6 +470,20 @@ class VistaDocumento(ctk.CTkFrame):
         self.paginas.al_zoom = self._paso_zoom
         self._enlazar_teclas()
 
+        self.marcado = HerramientaMarcado(
+            self.paginas,
+            self.paginas.ubicar,
+            lambda: self.zoom * PX_POR_PUNTO,
+            self._marcar,
+        )
+        self.texto = HerramientaTexto(
+            self.paginas,
+            self.paginas.ubicar,
+            lambda: self.zoom * PX_POR_PUNTO,
+            self._estilo_texto,
+            self._escribir,
+        )
+
     def _enlazar_teclas(self) -> None:
         p = self.paginas
         p.bind("<Prior>", lambda _e: p.yview_scroll(-1, "pages"))
@@ -442,6 +496,305 @@ class VistaDocumento(ctk.CTkFrame):
         p.bind("<Control-equal>", lambda _e: self._paso_zoom(+1))
         p.bind("<Control-minus>", lambda _e: self._paso_zoom(-1))
         p.bind("<Control-Key-0>", lambda _e: self._aplicar_zoom(1.0))
+        p.bind("<Escape>", lambda _e: self._desactivar_herramienta())
+
+    # ------------------------------------------------------------ herramientas
+
+    @staticmethod
+    def _hex(rgb) -> str:
+        return "#%02X%02X%02X" % tuple(round(c * 255) for c in rgb)
+
+    def _estilo_btn(self, **extra) -> dict:
+        """Aspecto común de los botones pequeños de las barras."""
+        base = dict(
+            height=30,
+            corner_radius=8,
+            border_width=1,
+            border_color=tema.BOTON_BORDE,
+            fg_color=tema.BOTON,
+            hover_color=tema.BOTON_HOVER,
+            text_color=tema.TEXTO,
+            font=ctk.CTkFont(size=13),
+        )
+        base.update(extra)
+        return base
+
+    def _crear_herramientas(self) -> None:
+        barra = ctk.CTkFrame(self, height=44, corner_radius=8, fg_color=tema.BARRA)
+        barra.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        barra.pack_propagate(False)
+
+        self._botones_herramienta = {}
+        self._iconos_herramienta = []  # hay que guardarlos o Tk los borra
+        for tipo, texto in HERRAMIENTAS:
+            icono = graficos.crear_icono(tipo, 18, graficos.COLOR_ICONO)
+            self._iconos_herramienta.append(icono)
+            boton = ctk.CTkButton(
+                barra,
+                text=texto,
+                image=icono,
+                compound="left",
+                command=lambda t=tipo: self._elegir_herramienta(t),
+                width=96,
+                **self._estilo_btn(),
+            )
+            boton.pack(side="left", padx=(8, 0), pady=7)
+            self._botones_herramienta[tipo] = boton
+
+        # Colores del marcado de texto (se esconden cuando la herramienta es "Texto")
+        self._marco_colores = ctk.CTkFrame(barra, fg_color="transparent")
+        self._marco_colores.pack(side="left", fill="y")
+        ctk.CTkFrame(self._marco_colores, width=1, fg_color=tema.LINEA).pack(
+            side="left", fill="y", padx=10, pady=8
+        )
+        self._botones_color = {}
+        for nombre, rgb in COLORES.items():
+            boton = ctk.CTkButton(
+                self._marco_colores,
+                text="",
+                command=lambda c=nombre: self._elegir_color(c),
+                width=22,
+                height=22,
+                corner_radius=11,
+                border_width=0,
+                border_color=tema.TEXTO,
+                fg_color=self._hex(rgb),
+                hover_color=self._hex(rgb),
+            )
+            boton.pack(side="left", padx=2, pady=11)
+            self._botones_color[nombre] = boton
+
+    def _crear_barra_texto(self) -> None:
+        """Opciones de la herramienta Texto: fuente, tamaño, negrita, cursiva y color."""
+        barra = ctk.CTkFrame(self, height=44, corner_radius=8, fg_color=tema.BARRA)
+        barra.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        barra.pack_propagate(False)
+        barra.grid_remove()  # solo se ve con la herramienta Texto
+        self._barra_texto = barra
+
+        self._negrita = False
+        self._cursiva = False
+        self._color_texto = COLORES_TEXTO["negro"]
+
+        self._menu_fuente = ctk.CTkOptionMenu(
+            barra,
+            values=list(FAMILIAS),
+            width=110,
+            height=30,
+            fg_color=tema.BOTON,
+            button_color=tema.BOTON_BORDE,
+            button_hover_color=tema.BOTON_BORDE,
+            text_color=tema.TEXTO,
+            dropdown_fg_color=tema.PANEL,
+            dropdown_text_color=tema.TEXTO,
+            dropdown_hover_color=tema.BOTON_HOVER,
+            font=ctk.CTkFont(size=13),
+        )
+        self._menu_fuente.set(FAMILIAS[0])
+        self._menu_fuente.pack(side="left", padx=(10, 0), pady=7)
+
+        self._combo_tamano = ctk.CTkComboBox(
+            barra,
+            values=list(TAMANOS_TEXTO),
+            width=72,
+            height=30,
+            fg_color=tema.BOTON,
+            border_color=tema.BOTON_BORDE,
+            button_color=tema.BOTON_BORDE,
+            button_hover_color=tema.BOTON_BORDE,
+            text_color=tema.TEXTO,
+            dropdown_fg_color=tema.PANEL,
+            dropdown_text_color=tema.TEXTO,
+            dropdown_hover_color=tema.BOTON_HOVER,
+            font=ctk.CTkFont(size=13),
+        )
+        self._combo_tamano.set("14")
+        self._combo_tamano.pack(side="left", padx=(8, 0), pady=7)
+
+        self._boton_negrita = ctk.CTkButton(
+            barra,
+            text="N",
+            command=self._alternar_negrita,
+            width=30,
+            **self._estilo_btn(font=ctk.CTkFont(size=13, weight="bold")),
+        )
+        self._boton_negrita.pack(side="left", padx=(8, 0), pady=7)
+        self._boton_cursiva = ctk.CTkButton(
+            barra,
+            text="K",
+            command=self._alternar_cursiva,
+            width=30,
+            **self._estilo_btn(font=ctk.CTkFont(size=13, slant="italic")),
+        )
+        self._boton_cursiva.pack(side="left", padx=(4, 0), pady=7)
+
+        ctk.CTkFrame(barra, width=1, fg_color=tema.LINEA).pack(side="left", fill="y", padx=10, pady=8)
+        self._botones_color_texto = {}
+        for nombre, rgb in COLORES_TEXTO.items():
+            boton = ctk.CTkButton(
+                barra,
+                text="",
+                command=lambda r=rgb: self._elegir_color_texto(r),
+                width=22,
+                height=22,
+                corner_radius=11,
+                border_width=0,
+                border_color=tema.ACENTO,
+                fg_color=self._hex(rgb),
+                hover_color=self._hex(rgb),
+            )
+            boton.pack(side="left", padx=2, pady=11)
+            self._botones_color_texto[nombre] = boton
+        self._boton_otro_color = ctk.CTkButton(
+            barra, text="Otro…", command=self._otro_color_texto, width=56, **self._estilo_btn()
+        )
+        self._boton_otro_color.pack(side="left", padx=(6, 0), pady=7)
+
+    # ------------------------------------------------------ estado de las barras
+
+    def _herramienta_activa(self):
+        if self.texto.activa:
+            return "texto"
+        return self.marcado.tipo if self.marcado.activa else None
+
+    def _actualizar_herramientas(self) -> None:
+        activa = self._herramienta_activa()
+        for tipo, boton in self._botones_herramienta.items():
+            elegido = tipo == activa
+            boton.configure(
+                fg_color=tema.ACENTO_SUAVE if elegido else tema.BOTON,
+                border_color=tema.ACENTO if elegido else tema.BOTON_BORDE,
+            )
+        for nombre, boton in self._botones_color.items():
+            boton.configure(border_width=2 if nombre == self.marcado.color else 0)
+
+        # Colores del marcado y opciones de texto: cada uno aparece con su herramienta
+        if activa == "texto":
+            self._marco_colores.pack_forget()
+            self._barra_texto.grid()
+        else:
+            self._barra_texto.grid_remove()
+            if not self._marco_colores.winfo_ismapped():
+                self._marco_colores.pack(side="left", fill="y")
+        self._actualizar_barra_texto()
+
+    def _actualizar_barra_texto(self) -> None:
+        self._boton_negrita.configure(
+            fg_color=tema.ACENTO_SUAVE if self._negrita else tema.BOTON,
+            border_color=tema.ACENTO if self._negrita else tema.BOTON_BORDE,
+        )
+        self._boton_cursiva.configure(
+            fg_color=tema.ACENTO_SUAVE if self._cursiva else tema.BOTON,
+            border_color=tema.ACENTO if self._cursiva else tema.BOTON_BORDE,
+        )
+        de_la_paleta = False
+        for nombre, boton in self._botones_color_texto.items():
+            igual = COLORES_TEXTO[nombre] == self._color_texto
+            de_la_paleta = de_la_paleta or igual
+            boton.configure(border_width=2 if igual else 0)
+        self._boton_otro_color.configure(
+            border_color=tema.ACENTO if not de_la_paleta else tema.BOTON_BORDE,
+            border_width=2 if not de_la_paleta else 1,
+        )
+
+    def _elegir_herramienta(self, tipo) -> None:
+        if self._herramienta_activa() == tipo:
+            self._desactivar_herramienta()  # segundo clic en el mismo botón: apagar
+            return
+        self.texto.desactivar()
+        self.marcado.desactivar()
+        if tipo == "texto":
+            self.texto.activar()
+        else:
+            self.marcado.activar(tipo)
+            self.marcado.color = COLOR_POR_DEFECTO[tipo]
+        self._actualizar_herramientas()
+        self.paginas.focus_set()
+
+    def _desactivar_herramienta(self) -> None:
+        self.texto.desactivar()
+        self.marcado.desactivar()
+        self._actualizar_herramientas()
+
+    def confirmar_texto_pendiente(self) -> None:
+        """Si hay un texto a medio escribir, lo coloca en la página (se llama antes de guardar o cerrar)."""
+        texto = getattr(self, "texto", None)
+        if texto is not None:
+            texto.confirmar()
+
+    # ------------------------------------------------------------ marcado
+
+    def _elegir_color(self, nombre) -> None:
+        self.marcado.color = nombre
+        self._actualizar_herramientas()
+
+    def _marcar(self, indice, tipo, rect, color):
+        """Aplica el marcado en el documento y vuelve a dibujar la página y su miniatura."""
+        try:
+            cantidad = self.documento.marcar_texto(indice, tipo, rect, color)
+        except ErrorPDF as error:
+            messagebox.showerror("TMPDF", str(error), parent=self.winfo_toplevel())
+            return None
+        if cantidad:
+            self.paginas.refrescar(indice)
+            self.miniaturas.refrescar(indice)
+        return cantidad
+
+    # -------------------------------------------------------------- texto
+
+    def _alternar_negrita(self) -> None:
+        self._negrita = not self._negrita
+        self._actualizar_barra_texto()
+
+    def _alternar_cursiva(self) -> None:
+        self._cursiva = not self._cursiva
+        self._actualizar_barra_texto()
+
+    def _elegir_color_texto(self, rgb) -> None:
+        self._color_texto = rgb
+        self._actualizar_barra_texto()
+
+    def _otro_color_texto(self) -> None:
+        _rgb, hexa = colorchooser.askcolor(
+            color=self._hex(self._color_texto),
+            parent=self.winfo_toplevel(),
+            title="Color del texto",
+        )
+        if hexa:  # None si se cancela
+            r, g, b = (int(hexa[i:i + 2], 16) / 255 for i in (1, 3, 5))
+            self._elegir_color_texto((r, g, b))
+
+    def _estilo_texto(self) -> EstiloTexto:
+        """Lo que está elegido en la barra de Texto."""
+        try:
+            tamano = float(self._combo_tamano.get().replace(",", "."))
+        except ValueError:
+            tamano = 14.0
+        tamano = min(max(tamano, 4.0), 200.0)
+        return EstiloTexto(
+            familia=self._menu_fuente.get(),
+            negrita=self._negrita,
+            cursiva=self._cursiva,
+            tamano=tamano,
+            color=self._color_texto,
+        )
+
+    def _escribir(self, indice, texto, x, y, estilo) -> None:
+        """Coloca el texto en el documento y vuelve a dibujar la página y su miniatura."""
+        try:
+            cambiados = self.documento.escribir_texto(indice, texto, x, y, estilo)
+        except ErrorPDF as error:
+            messagebox.showerror("TMPDF", str(error), parent=self.winfo_toplevel())
+            return
+        self.paginas.refrescar(indice)
+        self.miniaturas.refrescar(indice)
+        if cambiados:
+            messagebox.showinfo(
+                "TMPDF",
+                f"{cambiados} carácter(es) no son compatibles con esta fuente "
+                "y se cambiaron por «?».",
+                parent=self.winfo_toplevel(),
+            )
 
     # ---------------------------------------------------------- renderizado
 
@@ -485,6 +838,7 @@ class VistaDocumento(ctk.CTkFrame):
             self._aplicar_zoom(anteriores[-1] if anteriores else ZOOM_MIN)
 
     def _aplicar_zoom(self, nuevo, ajuste=False) -> None:
+        self.confirmar_texto_pendiente()  # la cajita de texto no sobrevive al cambio de zoom
         nuevo = min(max(nuevo, ZOOM_MIN), ZOOM_MAX)
         self._ajuste = ajuste
         if self._listo and abs(nuevo - self.zoom) < 1e-4:
@@ -500,6 +854,7 @@ class VistaDocumento(ctk.CTkFrame):
         self._actualizar_indicadores()
 
     def _al_redimensionar(self) -> None:
+        self.confirmar_texto_pendiente()
         if self.paginas.winfo_width() < 60:
             return
         if not self._listo:

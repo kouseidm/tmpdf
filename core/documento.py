@@ -15,6 +15,9 @@ except ImportError:  # pragma: no cover
 
 from PIL import Image
 
+from core import anotaciones
+from core import texto as modulo_texto
+
 
 class ErrorPDF(Exception):
     """El PDF no se pudo abrir, guardar o usar."""
@@ -84,6 +87,37 @@ class DocumentoPDF:
     def _avisar_estado(self) -> None:
         if self.al_cambiar_estado:
             self.al_cambiar_estado()
+
+    def marcar_texto(self, indice: int, tipo: str, rect, color: str) -> int:
+        """Resalta, subraya o tacha el texto dentro de `rect` (puntos, página como se ve).
+
+        Devuelve cuántas líneas se marcaron (0 si ahí no hay texto).
+        Solo cambia el PDF en memoria; el archivo original no se toca hasta guardar.
+        """
+        if self._doc is None:
+            raise ErrorPDF("El documento ya está cerrado.")
+        try:
+            cantidad = anotaciones.aplicar_marcado(self._doc[indice], tipo, rect, color)
+        except Exception as error:
+            raise ErrorPDF("No se pudo aplicar el marcado en esa zona.") from error
+        if cantidad:
+            self.marcar_modificado()
+        return cantidad
+
+    def escribir_texto(self, indice: int, texto: str, x: float, y: float, estilo) -> int:
+        """Escribe `texto` con su esquina superior izquierda en (x, y), en puntos de la página como se ve.
+
+        Devuelve cuántos caracteres no eran compatibles y se cambiaron por «?».
+        Solo cambia el PDF en memoria; el archivo original no se toca hasta guardar.
+        """
+        if self._doc is None:
+            raise ErrorPDF("El documento ya está cerrado.")
+        try:
+            cambiados = modulo_texto.agregar_texto(self._doc[indice], texto, x, y, estilo)
+        except Exception as error:
+            raise ErrorPDF("No se pudo escribir el texto en la página.") from error
+        self.marcar_modificado()
+        return cambiados
 
     # ------------------------------------------------------------ guardado
 

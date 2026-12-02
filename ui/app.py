@@ -159,18 +159,28 @@ class App(ctk.CTk):
         self._actualizar_titulo()
 
     def guardar(self) -> bool:
-        """Guarda sobre el mismo archivo. Devuelve True si quedó guardado."""
+        """Pide confirmación y guarda sobre el mismo archivo."""
         if self.documento is None:
             return False
         if not self.documento.modificado:
             messagebox.showinfo(TITULO, "No hay cambios que guardar.", parent=self)
             return True
+
+        confirmar = messagebox.askyesno(
+            TITULO,
+            f"¿Quieres guardar los cambios en «{self.documento.nombre}»?",
+            parent=self,
+        )
+        if not confirmar:
+            return False
+
         return self._guardar_en(None)
 
     def guardar_como(self) -> bool:
         """Pide un nombre y guarda una copia con él. Devuelve True si se guardó."""
         if self.documento is None:
             return False
+        self._confirmar_escritura()
         ruta = filedialog.asksaveasfilename(
             parent=self,
             title="Guardar como",
@@ -212,6 +222,7 @@ class App(ctk.CTk):
 
     def _confirmar_cambios(self) -> bool:
         """True si se puede seguir (no había cambios, se guardaron o se descartaron)."""
+        self._confirmar_escritura()
         if self.documento is None or not self.documento.modificado:
             return True
         respuesta = messagebox.askyesnocancel(
@@ -225,6 +236,11 @@ class App(ctk.CTk):
         if respuesta:  # Sí: guardar
             return self.guardar()
         return True  # No: descartar
+
+    def _confirmar_escritura(self) -> None:
+        """Si hay un texto a medio escribir en el visor, lo coloca en la página antes de seguir."""
+        if self.vista is not None:
+            self.vista.confirmar_texto_pendiente()
 
     def _cerrar_vista(self) -> None:
         """Destruye la vista actual y cierra el PDF (primero la vista, luego el archivo)."""

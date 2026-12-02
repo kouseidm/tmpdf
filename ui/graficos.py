@@ -129,6 +129,33 @@ def _archivo_mas(p):
     p.linea([(15, 18), (21, 18)])
 
 
+def _resaltar(p):
+    # marcador: cuerpo inclinado y base
+    p.linea([(14, 4), (20, 10), (11, 19), (5, 19), (5, 13), (14, 4)])
+    p.linea([(9, 15), (13, 19)])
+    p.linea([(3, 22), (21, 22)])
+
+
+def _subrayar(p):
+    # letra U con línea abajo
+    p.linea([(7, 3), (7, 11), (8, 14.5), (12, 16.5), (16, 14.5), (17, 11), (17, 3)])
+    p.linea([(4, 21), (20, 21)])
+
+
+def _tachar(p):
+    # letra T con línea en medio
+    p.linea([(6, 4), (18, 4)])
+    p.linea([(12, 4), (12, 9)])
+    p.linea([(12, 16), (12, 20)])
+    p.linea([(3, 12.5), (21, 12.5)])
+
+
+def _texto(p):
+    # letra A
+    p.linea([(5, 20), (12, 4), (19, 20)])
+    p.linea([(8, 14), (16, 14)])
+
+
 _ICONOS = {
     "carpeta": _carpeta,
     "unir": _unir,
@@ -137,6 +164,10 @@ _ICONOS = {
     "guardar": _guardar,
     "guardar_como": _guardar_como,
     "archivo_mas": _archivo_mas,
+    "resaltar": _resaltar,
+    "subrayar": _subrayar,
+    "tachar": _tachar,
+    "texto": _texto,
 }
 
 
