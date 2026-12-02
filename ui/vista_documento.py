@@ -1,0 +1,547 @@
+"""Visor de PDF: miniaturas a la izquierda y páginas con zoom a la derecha.
+
+Las páginas se dibujan solo cuando entran en pantalla, así que un PDF de
+cientos de páginas abre rápido y no consume mucha memoria.
+"""
+import bisect
+import tkinter as tk
+from collections import OrderedDict
+
+import customtkinter as ctk
+from PIL import Image, ImageTk
+
+from ui import tema
+
+PX_POR_PUNTO = 96 / 72  # 100 % = tamaño en pantalla a 96 ppp (como otros visores)
+ZOOM_MIN, ZOOM_MAX = 0.25, 4.0
+ZOOM_INICIAL_MAX = 1.25
+PASOS_ZOOM = (0.25, 0.33, 0.5, 0.67, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
+
+MARGEN = 16        # espacio alrededor de las páginas
+SEPARACION = 14    # espacio entre páginas
+ANCHO_MINIATURA = 112
+ETIQUETA = 20      # alto reservado para el número bajo cada miniatura
+RESERVA_MAX = 8    # páginas ya dibujadas que se guardan por si el usuario vuelve
+
+
+class _ColumnaPaginas(tk.Canvas):
+    """Páginas apiladas en vertical; solo dibuja las que están a la vista."""
+
+    def __init__(
+        self,
+        master,
+        renderizar,
+        fondo,
+        margen,
+        separacion,
+        resalte=None,
+        numeros=False,
+        incremento=40,
+    ):
+        super().__init__(
+            master,
+            bg=fondo,
+            highlightthickness=0,
+            bd=0,
+            yscrollincrement=incremento,
+            takefocus=1,
+        )
+        self._renderizar = renderizar  # (indice, ancho_px, alto_px) -> imagen PIL
+        self._margen = margen
+        self._sep = separacion
+        self._resalte = resalte
+        self._numeros = numeros
+
+        self._tams = []
+        self._ys = []
+        self._alto_total = 1
+        self._ancho_total = 1
+        self._ancho_region = 1
+        self._ancho_ventana = 0
+        self._items = {}  # indice -> (foto, [ids del lienzo])
+        self._reserva = OrderedDict()
+        self._congelado = False
+        self._barra_v = None
+
+        self.actual = 0
+        self.al_mover = None
+        self.al_clic_pagina = None
+        self.al_redimensionar = None
+        self.al_zoom = None  # recibe +1 / -1 con Ctrl + rueda
+
+        self.bind("<Configure>", self._al_configurar)
+        self.bind("<MouseWheel>", self._rueda)
+        self.bind("<Button-4>", self._rueda)
+        self.bind("<Button-5>", self._rueda)
+        self.bind("<Button-1>", self._clic)
+
+    # ----------------------------------------------------------- conexión
+
+    def conectar_barras(self, barra_v, barra_h=None) -> None:
+        self._barra_v = barra_v
+        barra_v.configure(command=self.yview)
+        self.configure(yscrollcommand=self._scroll_y)
+        if barra_h is not None:
+            barra_h.configure(command=self.xview)
+            self.configure(xscrollcommand=barra_h.set)
+
+    def _scroll_y(self, primero, ultimo) -> None:
+        try:
+            self._barra_v.set(primero, ultimo)
+        except Exception:
+            pass
+        self._dibujar()
+        if self.al_mover:
+            self.al_mover()
+
+    # ------------------------------------------------------------ tamaños
+
+    def _slot(self, i) -> int:
+        return self._tams[i][1] + (ETIQUETA if self._numeros else 0)
+
+    def definir_tamanos(self, tams) -> None:
+        """Fija el tamaño en píxeles de cada página y reinicia lo dibujado."""
+        self._congelado = True
+        self._tams = list(tams)
+        self._ys = []
+        y = self._margen
+        for i in range(len(self._tams)):
+            self._ys.append(y)
+            y += self._slot(i) + self._sep
+        self._alto_total = max(1, y - self._sep + self._margen)
+        self._ancho_total = max(w for w, _ in self._tams) + 2 * self._margen
+
+        self.delete("all")
+        self._items.clear()
+        self._reserva.clear()
+        self._actualizar_region()
+
+    def terminar_cambio(self) -> None:
+        self._congelado = False
+        self._dibujar()
+
+    def _actualizar_region(self) -> None:
+        self._ancho_region = max(self._ancho_total, self.winfo_width())
+        self.configure(scrollregion=(0, 0, self._ancho_region, self._alto_total))
+
+    # ----------------------------------------------------------- posición
+
+    def pagina_en(self, y) -> int:
+        i = bisect.bisect_right(self._ys, y) - 1
+        return min(max(i, 0), len(self._ys) - 1)
+
+    def y_pagina(self, i) -> float:
+        return self._ys[i]
+
+    def pagina_actual(self) -> int:
+        if not self._tams:
+            return 0
+        if self.yview()[1] >= 0.999:
+            return len(self._tams) - 1
+        return self.pagina_en(self.canvasy(0) + self.winfo_height() * 0.3)
+
+    def mover_a_y(self, y) -> None:
+        self.yview_moveto(max(0.0, y) / self._alto_total)
+
+    def ancla(self):
+        """(página, fracción) de lo que hay arriba de la vista, para conservarlo al hacer zoom."""
+        top = self.canvasy(0)
+        i = self.pagina_en(top)
+        return i, (top - self._ys[i]) / self._tams[i][1]
+
+    def restaurar_ancla(self, pagina, fraccion) -> None:
+        self.mover_a_y(self._ys[pagina] + fraccion * self._tams[pagina][1])
+
+    def centrar_horizontal(self) -> None:
+        sobrante = self._ancho_region - self.winfo_width()
+        if sobrante > 0:
+            self.xview_moveto(sobrante / 2 / self._ancho_region)
+
+    def asegurar_visible(self, i) -> None:
+        arriba = self._ys[i] - 6
+        abajo = self._ys[i] + self._slot(i) + 6
+        top = self.canvasy(0)
+        alto = self.winfo_height()
+        if arriba < top:
+            self.mover_a_y(arriba)
+        elif abajo > top + alto:
+            self.mover_a_y(abajo - alto)
+
+    # ------------------------------------------------------------ dibujo
+
+    def _color_borde(self, i):
+        if self._resalte and i == self.actual:
+            return self._resalte, 2
+        return tema.BORDE_PAGINA, 1
+
+    def _crear(self, i) -> None:
+        ancho, alto = self._tams[i]
+        y = self._ys[i]
+        x0 = self._ancho_region / 2 - ancho / 2
+
+        foto = self._reserva.pop(i, None)
+        if foto is None:
+            foto = ImageTk.PhotoImage(self._renderizar(i, ancho, alto))
+
+        color, grosor = self._color_borde(i)
+        ids = [
+            self.create_image(x0, y, image=foto, anchor="nw"),
+            self.create_rectangle(
+                x0 - 1, y - 1, x0 + ancho, y + alto, outline=color, width=grosor
+            ),
+        ]
+        if self._numeros:
+            ids.append(
+                self.create_text(
+                    x0 + ancho / 2,
+                    y + alto + ETIQUETA / 2,
+                    text=str(i + 1),
+                    fill=tema.TEXTO_SUAVE,
+                    font=("Segoe UI", 9),
+                )
+            )
+        self._items[i] = (foto, ids)
+
+    def _quitar(self, i) -> None:
+        foto, ids = self._items.pop(i)
+        self.delete(*ids)
+        self._reserva[i] = foto
+        while len(self._reserva) > RESERVA_MAX:
+            self._reserva.popitem(last=False)
+
+    def _dibujar(self) -> None:
+        if self._congelado or not self._tams:
+            return
+        alto = max(self.winfo_height(), 1)
+        extra = max(alto // 2, 200)
+        arriba = self.canvasy(0) - extra
+        abajo = self.canvasy(alto) + extra
+
+        n = len(self._tams)
+        i = max(0, bisect.bisect_right(self._ys, arriba) - 1)
+        visibles = []
+        while i < n and self._ys[i] <= abajo:
+            visibles.append(i)
+            i += 1
+
+        conjunto = set(visibles)
+        for k in [k for k in self._items if k not in conjunto]:
+            self._quitar(k)
+        for k in visibles:
+            if k not in self._items:
+                self._crear(k)
+
+    def marcar(self, i) -> None:
+        """Resalta la página `i` (solo tiene efecto si hay color de resalte)."""
+        if i == self.actual:
+            return
+        anterior, self.actual = self.actual, i
+        for k in (anterior, i):
+            if k in self._items:
+                color, grosor = self._color_borde(k)
+                self.itemconfigure(self._items[k][1][1], outline=color, width=grosor)
+
+    # ----------------------------------------------------------- eventos
+
+    def _al_configurar(self, evento) -> None:
+        if evento.width != self._ancho_ventana:
+            self._ancho_ventana = evento.width
+            self._actualizar_region()
+            for k in list(self._items):  # las posiciones horizontales cambiaron
+                self._quitar(k)
+            if self.al_redimensionar:
+                self.al_redimensionar()
+        self._dibujar()
+
+    def _rueda(self, evento):
+        if evento.num == 4:
+            sentido = 1
+        elif evento.num == 5:
+            sentido = -1
+        else:
+            sentido = 1 if evento.delta > 0 else -1
+
+        if evento.state & 0x4 and self.al_zoom:  # Ctrl + rueda = zoom
+            self.al_zoom(sentido)
+        elif evento.state & 0x1:  # Shift + rueda = horizontal
+            self.xview_scroll(-sentido * 3, "units")
+        else:
+            self.yview_scroll(-sentido * 3, "units")
+        return "break"
+
+    def _clic(self, evento) -> None:
+        self.focus_set()
+        if not (self.al_clic_pagina and self._tams):
+            return
+        y = self.canvasy(evento.y)
+        i = self.pagina_en(y)
+        if self._ys[i] - self._sep <= y <= self._ys[i] + self._slot(i) + self._sep:
+            self.al_clic_pagina(i)
+
+
+class VistaDocumento(ctk.CTkFrame):
+    """Barra de herramientas + miniaturas + páginas de un PDF abierto."""
+
+    def __init__(self, master, documento, nombre, al_cerrar) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.documento = documento
+        self._al_cerrar = al_cerrar
+        self._total = documento.total_paginas
+        self._tam_pts = [documento.tamano_pagina(i) for i in range(self._total)]
+
+        self.zoom = 1.0
+        self._ajuste = True
+        self._listo = False
+        self._editando_pagina = False
+        self._trabajos = {}
+
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
+
+        self._crear_barra(nombre)
+        self._crear_cuerpo()
+
+        self.miniaturas.definir_tamanos(self._tams_miniaturas())
+        self.miniaturas.terminar_cambio()
+        self.paginas.definir_tamanos(self._tams_principal())
+        self.paginas.terminar_cambio()
+        self._actualizar_indicadores()
+
+    # ------------------------------------------------------------ diseño
+
+    def _boton(self, padre, texto, comando, ancho):
+        return ctk.CTkButton(
+            padre,
+            text=texto,
+            command=comando,
+            width=ancho,
+            height=30,
+            corner_radius=8,
+            border_width=1,
+            border_color=tema.BOTON_BORDE,
+            fg_color=tema.BOTON,
+            hover_color=tema.BOTON_HOVER,
+            text_color=tema.TEXTO,
+            font=ctk.CTkFont(size=13),
+        )
+
+    def _crear_barra(self, nombre) -> None:
+        barra = ctk.CTkFrame(self, height=44, corner_radius=8, fg_color=tema.BARRA)
+        barra.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        barra.pack_propagate(False)
+
+        # Lo de la derecha se empaqueta primero para que el nombre ceda espacio si falta.
+        self._boton(barra, "Cerrar", self._al_cerrar, 70).pack(side="right", padx=(6, 10))
+        self._boton(barra, "Ajustar", self._ajustar_ancho, 70).pack(side="right", padx=3)
+        self._boton(barra, "+", lambda: self._paso_zoom(+1), 32).pack(side="right", padx=3)
+        self._etiqueta_zoom = ctk.CTkLabel(
+            barra, text="100 %", width=52, text_color=tema.TEXTO, font=ctk.CTkFont(size=13)
+        )
+        self._etiqueta_zoom.pack(side="right")
+        self._boton(barra, "−", lambda: self._paso_zoom(-1), 32).pack(side="right", padx=3)
+
+        ctk.CTkLabel(
+            barra, text=f"/ {self._total}", text_color=tema.TEXTO_SUAVE, font=ctk.CTkFont(size=13)
+        ).pack(side="right", padx=(2, 16))
+        self._entrada_pagina = ctk.CTkEntry(
+            barra,
+            width=48,
+            height=30,
+            justify="center",
+            fg_color=tema.BOTON,
+            border_color=tema.BOTON_BORDE,
+            text_color=tema.TEXTO,
+        )
+        self._entrada_pagina.pack(side="right")
+        self._entrada_pagina.bind("<Return>", self._ir_a_pagina_escrita)
+        self._entrada_pagina.bind("<FocusIn>", lambda _e: self._cambiar_edicion(True))
+        self._entrada_pagina.bind("<FocusOut>", lambda _e: self._cambiar_edicion(False))
+
+        corto = nombre if len(nombre) <= 36 else nombre[:33] + "…"
+        ctk.CTkLabel(
+            barra,
+            text=corto,
+            anchor="w",
+            text_color=tema.TEXTO,
+            font=ctk.CTkFont(size=14, weight="bold"),
+        ).pack(side="left", padx=(14, 8))
+
+    def _crear_cuerpo(self) -> None:
+        cuerpo = ctk.CTkFrame(self, fg_color="transparent")
+        cuerpo.grid(row=1, column=0, sticky="nsew")
+        cuerpo.grid_columnconfigure(1, weight=1)
+        cuerpo.grid_rowconfigure(0, weight=1)
+
+        # Miniaturas
+        panel_mini = ctk.CTkFrame(
+            cuerpo, width=170, corner_radius=8, fg_color=tema.MINIATURAS_FONDO
+        )
+        panel_mini.grid(row=0, column=0, sticky="ns", padx=(0, 10))
+        panel_mini.grid_propagate(False)
+        panel_mini.grid_columnconfigure(0, weight=1)
+        panel_mini.grid_rowconfigure(0, weight=1)
+
+        self.miniaturas = _ColumnaPaginas(
+            panel_mini,
+            self._renderizar_miniatura,
+            fondo=tema.MINIATURAS_FONDO,
+            margen=14,
+            separacion=10,
+            resalte=tema.ACENTO,
+            numeros=True,
+            incremento=30,
+        )
+        self.miniaturas.grid(row=0, column=0, sticky="nsew", padx=(2, 0), pady=4)
+        barra_mini = ctk.CTkScrollbar(panel_mini, width=12)
+        barra_mini.grid(row=0, column=1, sticky="ns", pady=4, padx=(0, 2))
+        self.miniaturas.conectar_barras(barra_mini)
+        self.miniaturas.al_clic_pagina = self.ir_a_pagina
+
+        # Página(s)
+        panel_pag = ctk.CTkFrame(cuerpo, corner_radius=8, fg_color=tema.FONDO_VISOR)
+        panel_pag.grid(row=0, column=1, sticky="nsew")
+        panel_pag.grid_columnconfigure(0, weight=1)
+        panel_pag.grid_rowconfigure(0, weight=1)
+
+        self.paginas = _ColumnaPaginas(
+            panel_pag,
+            self._renderizar_pagina,
+            fondo=tema.FONDO_VISOR,
+            margen=MARGEN,
+            separacion=SEPARACION,
+        )
+        self.paginas.grid(row=0, column=0, sticky="nsew", padx=(4, 0), pady=(4, 0))
+        barra_v = ctk.CTkScrollbar(panel_pag)
+        barra_v.grid(row=0, column=1, sticky="ns", pady=4, padx=(0, 3))
+        barra_h = ctk.CTkScrollbar(panel_pag, orientation="horizontal")
+        barra_h.grid(row=1, column=0, sticky="ew", padx=4, pady=(0, 3))
+        self.paginas.conectar_barras(barra_v, barra_h)
+
+        self.paginas.al_mover = self._actualizar_indicadores
+        self.paginas.al_redimensionar = self._al_redimensionar
+        self.paginas.al_zoom = self._paso_zoom
+        self._enlazar_teclas()
+
+    def _enlazar_teclas(self) -> None:
+        p = self.paginas
+        p.bind("<Prior>", lambda _e: p.yview_scroll(-1, "pages"))
+        p.bind("<Next>", lambda _e: p.yview_scroll(1, "pages"))
+        p.bind("<Up>", lambda _e: p.yview_scroll(-3, "units"))
+        p.bind("<Down>", lambda _e: p.yview_scroll(3, "units"))
+        p.bind("<Home>", lambda _e: p.yview_moveto(0))
+        p.bind("<End>", lambda _e: p.yview_moveto(1))
+        p.bind("<Control-plus>", lambda _e: self._paso_zoom(+1))
+        p.bind("<Control-equal>", lambda _e: self._paso_zoom(+1))
+        p.bind("<Control-minus>", lambda _e: self._paso_zoom(-1))
+        p.bind("<Control-Key-0>", lambda _e: self._aplicar_zoom(1.0))
+
+    # ---------------------------------------------------------- renderizado
+
+    def _imagen(self, indice, escala, ancho, alto) -> Image.Image:
+        try:
+            return self.documento.renderizar(indice, escala)
+        except Exception:
+            return Image.new("RGB", (ancho, alto), "white")  # página ilegible: en blanco
+
+    def _renderizar_pagina(self, indice, ancho, alto):
+        return self._imagen(indice, self.zoom * PX_POR_PUNTO, ancho, alto)
+
+    def _renderizar_miniatura(self, indice, ancho, alto):
+        return self._imagen(indice, ancho / self._tam_pts[indice][0], ancho, alto)
+
+    def _tams_principal(self):
+        escala = self.zoom * PX_POR_PUNTO
+        return [(max(1, round(w * escala)), max(1, round(h * escala))) for w, h in self._tam_pts]
+
+    def _tams_miniaturas(self):
+        return [
+            (ANCHO_MINIATURA, max(1, round(ANCHO_MINIATURA * h / w))) for w, h in self._tam_pts
+        ]
+
+    # ----------------------------------------------------------------- zoom
+
+    def _zoom_ajustado(self) -> float:
+        ancho_util = self.paginas.winfo_width() - 2 * MARGEN - 2
+        mayor = max(w for w, _ in self._tam_pts)
+        return ancho_util / (mayor * PX_POR_PUNTO)
+
+    def _ajustar_ancho(self) -> None:
+        self._aplicar_zoom(self._zoom_ajustado(), ajuste=True)
+
+    def _paso_zoom(self, direccion) -> None:
+        if direccion > 0:
+            siguientes = [p for p in PASOS_ZOOM if p > self.zoom + 0.005]
+            self._aplicar_zoom(siguientes[0] if siguientes else ZOOM_MAX)
+        else:
+            anteriores = [p for p in PASOS_ZOOM if p < self.zoom - 0.005]
+            self._aplicar_zoom(anteriores[-1] if anteriores else ZOOM_MIN)
+
+    def _aplicar_zoom(self, nuevo, ajuste=False) -> None:
+        nuevo = min(max(nuevo, ZOOM_MIN), ZOOM_MAX)
+        self._ajuste = ajuste
+        if self._listo and abs(nuevo - self.zoom) < 1e-4:
+            self._actualizar_indicadores()
+            return
+
+        pagina, fraccion = self.paginas.ancla()
+        self.zoom = nuevo
+        self.paginas.definir_tamanos(self._tams_principal())
+        self.paginas.restaurar_ancla(pagina, fraccion)
+        self.paginas.centrar_horizontal()
+        self.paginas.terminar_cambio()
+        self._actualizar_indicadores()
+
+    def _al_redimensionar(self) -> None:
+        if self.paginas.winfo_width() < 60:
+            return
+        if not self._listo:
+            self._listo = True
+            ajustado = self._zoom_ajustado()
+            self._aplicar_zoom(
+                min(ajustado, ZOOM_INICIAL_MAX), ajuste=ajustado <= ZOOM_INICIAL_MAX
+            )
+        elif self._ajuste:
+            previo = self._trabajos.pop("ajuste", None)
+            if previo:
+                self.after_cancel(previo)
+            self._trabajos["ajuste"] = self.after(120, self._ajustar_ancho)
+
+    # ------------------------------------------------------------ páginas
+
+    def ir_a_pagina(self, indice) -> None:
+        indice = min(max(indice, 0), self._total - 1)
+        self.paginas.mover_a_y(self.paginas.y_pagina(indice) - MARGEN)
+        self._actualizar_indicadores()
+
+    def _ir_a_pagina_escrita(self, _evento=None) -> None:
+        try:
+            destino = int(self._entrada_pagina.get()) - 1
+        except ValueError:
+            destino = self.paginas.pagina_actual()
+        self.ir_a_pagina(destino)
+        self.paginas.focus_set()
+
+    def _cambiar_edicion(self, editando) -> None:
+        self._editando_pagina = editando
+        if not editando:
+            self._actualizar_indicadores()
+
+    def _actualizar_indicadores(self) -> None:
+        pagina = self.paginas.pagina_actual()
+        if not self._editando_pagina:
+            self._entrada_pagina.delete(0, "end")
+            self._entrada_pagina.insert(0, str(pagina + 1))
+        self._etiqueta_zoom.configure(text=f"{round(self.zoom * 100)} %")
+        self.miniaturas.marcar(pagina)
+        self.miniaturas.asegurar_visible(pagina)
+
+    # ------------------------------------------------------------- cierre
+
+    def destroy(self) -> None:
+        for trabajo in self._trabajos.values():
+            try:
+                self.after_cancel(trabajo)
+            except Exception:
+                pass
+        self._trabajos.clear()
+        super().destroy()
