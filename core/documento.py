@@ -1,8 +1,12 @@
-"""Acceso a un PDF abierto: tamaños de página, renderizado y guardado (PyMuPDF).
+"""Acceso a un PDF abierto: tamaños de página, renderizado, edición, historial y guardado (PyMuPDF).
 
 No sabe nada de la interfaz: solo abre el archivo y entrega datos e imágenes.
 El PDF se carga en memoria, así que el archivo original no queda bloqueado
 y se puede guardar encima de él sin problemas en Windows.
+
+Deshacer y rehacer: antes de cada cambio se guarda una copia completa del PDF
+en memoria. Deshacer es volver a cargar esa copia. Es simple y sirve para
+cualquier herramienta futura (dibujo, imágenes, rotar páginas...).
 """
 import os
 import tempfile
@@ -18,6 +22,9 @@ from PIL import Image
 from core import anotaciones, objetos
 from core import texto as modulo_texto
 
+MAX_PASOS = 50                      # cuántos cambios se pueden deshacer como máximo
+MAX_BYTES_HISTORIAL = 300 * 1024 * 1024  # memoria máxima del historial (en PDF grandes caben menos pasos)
+
 
 class ErrorPDF(Exception):
     """El PDF no se pudo abrir, guardar o usar."""
@@ -30,8 +37,13 @@ class DocumentoPDF:
         self.ruta = os.path.abspath(ruta)
         self.nombre = os.path.basename(self.ruta)
         self.modificado = False
-        self.al_cambiar_estado = None  # función sin argumentos; la interfaz la usa para el título
+        self.al_cambiar_estado = None  # función sin argumentos; la interfaz la usa para el título y los botones
         self._doc = None
+
+        # Historial: copias del PDF (en bytes) antes de cada cambio.
+        self._pila_deshacer = []
+        self._pila_rehacer = []
+        self._guardado = 0  # cuántos pasos había cuando se guardó (None = ese estado ya no existe)
 
         try:
             with open(self.ruta, "rb") as archivo:
@@ -55,8 +67,17 @@ class DocumentoPDF:
             raise ErrorPDF("El PDF no tiene páginas.")
 
         self._doc = doc
+        self._tamanos = self._leer_tamanos(doc)
+
+    @staticmethod
+    def _leer_tamanos(doc):
         # Tamaño de cada página en puntos (1 pt = 1/72 pulgada), ya con la rotación aplicada.
-        self._tamanos = [(doc[i].rect.width, doc[i].rect.height) for i in range(doc.page_count)]
+        return [(doc[i].rect.width, doc[i].rect.height) for i in range(doc.page_count)]
+
+    def _abierto(self):
+        if self._doc is None:
+            raise ErrorPDF("El documento ya está cerrado.")
+        return self._doc
 
     # ----------------------------------------------------------- lectura
 
@@ -76,17 +97,94 @@ class DocumentoPDF:
         pix = pagina.get_pixmap(matrix=fitz.Matrix(escala, escala), alpha=False)
         return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
-    # ------------------------------------------------------------ cambios
+    # ---------------------------------------------------------- historial
 
-    def marcar_modificado(self) -> None:
-        """Las herramientas de edición llaman a esto cada vez que cambian el PDF."""
-        if not self.modificado:
-            self.modificado = True
-            self._avisar_estado()
+    @property
+    def puede_deshacer(self) -> bool:
+        return bool(self._pila_deshacer)
+
+    @property
+    def puede_rehacer(self) -> bool:
+        return bool(self._pila_rehacer)
+
+    def _instantanea(self) -> bytes:
+        """Copia del PDF tal como está ahora. Se toma ANTES de cada cambio."""
+        doc = self._abierto()
+        try:
+            return doc.tobytes()
+        except Exception as error:
+            raise ErrorPDF("No se pudo preparar el cambio en el documento.") from error
+
+    def _cargar(self, datos: bytes) -> None:
+        """Reemplaza el PDF en memoria por la copia `datos`. Si falla, no se cambia nada."""
+        nuevo = fitz.open(stream=datos, filetype="pdf")
+        viejo, self._doc = self._doc, nuevo
+        self._tamanos = self._leer_tamanos(nuevo)
+        if viejo is not None:
+            viejo.close()
+
+    def _restaurar_tras_error(self, antes: bytes) -> None:
+        """Si un cambio falló a medias, el PDF vuelve a como estaba (sin dejar restos)."""
+        try:
+            self._cargar(antes)
+        except Exception:
+            pass
+
+    def _registrar_cambio(self, antes: bytes) -> None:
+        """Las herramientas de edición llaman a esto cuando un cambio salió bien."""
+        pasos = len(self._pila_deshacer)
+        if self._guardado is not None and self._guardado > pasos:
+            self._guardado = None  # el estado guardado estaba en lo que ya no se puede rehacer
+        self._pila_rehacer.clear()
+        self._pila_deshacer.append(antes)
+        self._recortar_historial()
+        self._actualizar_modificado()
+
+    def _recortar_historial(self) -> None:
+        """Descarta los pasos más viejos si hay demasiados o si ocupan demasiada memoria."""
+        def total() -> int:
+            return sum(len(x) for x in self._pila_deshacer) + sum(len(x) for x in self._pila_rehacer)
+
+        while len(self._pila_deshacer) > MAX_PASOS or (
+            len(self._pila_deshacer) > 1 and total() > MAX_BYTES_HISTORIAL
+        ):
+            self._pila_deshacer.pop(0)
+            if self._guardado is not None:
+                self._guardado -= 1
+                if self._guardado < 0:
+                    self._guardado = None
+
+    def _actualizar_modificado(self) -> None:
+        """Hay cambios sin guardar solo si el estado actual no es el que se guardó."""
+        self.modificado = self._guardado != len(self._pila_deshacer)
+        self._avisar_estado()
 
     def _avisar_estado(self) -> None:
         if self.al_cambiar_estado:
             self.al_cambiar_estado()
+
+    def deshacer(self) -> bool:
+        """Vuelve al estado anterior. Devuelve False si no había nada que deshacer."""
+        return self._recorrer_historial(self._pila_deshacer, self._pila_rehacer, "deshacer")
+
+    def rehacer(self) -> bool:
+        """Repite el cambio deshecho. Devuelve False si no había nada que rehacer."""
+        return self._recorrer_historial(self._pila_rehacer, self._pila_deshacer, "rehacer")
+
+    def _recorrer_historial(self, origen: list, destino: list, verbo: str) -> bool:
+        if not origen:
+            return False
+        actual = self._instantanea()
+        try:
+            self._cargar(origen[-1])
+        except Exception as error:
+            raise ErrorPDF(f"No se pudo {verbo} el cambio.") from error
+        origen.pop()
+        destino.append(actual)
+        self._actualizar_modificado()
+        return True
+
+    # ------------------------------------------------------------ cambios
 
     def marcar_texto(self, indice: int, tipo: str, rect, color: str) -> int:
         """Resalta, subraya o tacha el texto dentro de `rect` (puntos, página como se ve).
@@ -94,14 +192,14 @@ class DocumentoPDF:
         Devuelve cuántas líneas se marcaron (0 si ahí no hay texto).
         Solo cambia el PDF en memoria; el archivo original no se toca hasta guardar.
         """
-        if self._doc is None:
-            raise ErrorPDF("El documento ya está cerrado.")
+        antes = self._instantanea()
         try:
             cantidad = anotaciones.aplicar_marcado(self._doc[indice], tipo, rect, color)
         except Exception as error:
+            self._restaurar_tras_error(antes)
             raise ErrorPDF("No se pudo aplicar el marcado en esa zona.") from error
         if cantidad:
-            self.marcar_modificado()
+            self._registrar_cambio(antes)
         return cantidad
 
     def escribir_texto(self, indice: int, texto: str, x: float, y: float, estilo) -> int:
@@ -110,21 +208,19 @@ class DocumentoPDF:
         Devuelve cuántos caracteres no eran compatibles y se cambiaron por «?».
         Solo cambia el PDF en memoria; el archivo original no se toca hasta guardar.
         """
-        if self._doc is None:
-            raise ErrorPDF("El documento ya está cerrado.")
+        antes = self._instantanea()
         try:
             cambiados = modulo_texto.agregar_texto(self._doc[indice], texto, x, y, estilo)
         except Exception as error:
+            self._restaurar_tras_error(antes)
             raise ErrorPDF("No se pudo escribir el texto en la página.") from error
-        self.marcar_modificado()
+        self._registrar_cambio(antes)
         return cambiados
 
     # ------------------------------------------------------------ objetos
 
     def _pagina(self, indice: int):
-        if self._doc is None:
-            raise ErrorPDF("El documento ya está cerrado.")
-        return self._doc[indice]
+        return self._abierto()[indice]
 
     def objeto_en(self, indice: int, x: float, y: float):
         """El objeto (texto, resaltado...) que hay en el punto (x, y) en puntos, o None."""
@@ -154,26 +250,30 @@ class DocumentoPDF:
         return self._cambiar_texto(indice, objeto, texto, estilo, 0.0, 0.0, "editar")
 
     def _cambiar_texto(self, indice, objeto, texto, estilo, dx, dy, verbo):
-        pagina = self._pagina(indice)
+        antes = self._instantanea()
         try:
-            resultado = objetos.reemplazar_texto(pagina, objeto.xref, texto, estilo, dx, dy)
+            resultado = objetos.reemplazar_texto(self._doc[indice], objeto.xref, texto, estilo, dx, dy)
         except ValueError as error:
+            self._restaurar_tras_error(antes)
             raise ErrorPDF(str(error)) from error
         except Exception as error:
+            self._restaurar_tras_error(antes)
             raise ErrorPDF(f"No se pudo {verbo} el texto.") from error
-        self.marcar_modificado()
+        self._registrar_cambio(antes)
         return resultado
 
     def borrar_objeto(self, indice: int, objeto) -> None:
         """Quita un objeto de la página."""
-        pagina = self._pagina(indice)
+        antes = self._instantanea()
         try:
-            objetos.borrar_objeto(pagina, objeto.xref)
+            objetos.borrar_objeto(self._doc[indice], objeto.xref)
         except ValueError as error:
+            self._restaurar_tras_error(antes)
             raise ErrorPDF(str(error)) from error
         except Exception as error:
+            self._restaurar_tras_error(antes)
             raise ErrorPDF("No se pudo borrar el objeto.") from error
-        self.marcar_modificado()
+        self._registrar_cambio(antes)
 
     # ------------------------------------------------------------ guardado
 
@@ -222,8 +322,8 @@ class DocumentoPDF:
 
         self.ruta = destino
         self.nombre = os.path.basename(destino)
-        self.modificado = False
-        self._avisar_estado()
+        self._guardado = len(self._pila_deshacer)  # este es el estado guardado
+        self._actualizar_modificado()
 
     @staticmethod
     def _reemplazar(origen: str, destino: str) -> None:
@@ -238,6 +338,8 @@ class DocumentoPDF:
                 time.sleep(0.25)
 
     def cerrar(self) -> None:
+        self._pila_deshacer.clear()
+        self._pila_rehacer.clear()
         if self._doc is not None:
             self._doc.close()
             self._doc = None

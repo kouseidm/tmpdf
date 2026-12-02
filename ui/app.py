@@ -1,4 +1,5 @@
 import os
+import tkinter as tk
 import traceback
 from tkinter import filedialog, messagebox
 
@@ -49,6 +50,9 @@ class App(ctk.CTk):
         self.bind("<Control-o>", lambda _evento: self.abrir_pdf())
         self.bind("<Control-s>", lambda _evento: self.guardar())
         self.bind("<Control-S>", lambda _evento: self.guardar_como())  # Ctrl + Shift + S
+        self.bind("<Control-z>", self._atajo_deshacer)
+        self.bind("<Control-y>", self._atajo_rehacer)
+        self.bind("<Control-Z>", self._atajo_rehacer)  # Ctrl + Shift + Z
         self.protocol("WM_DELETE_WINDOW", self._al_salir)
         self.report_callback_exception = self._error_inesperado
 
@@ -143,7 +147,7 @@ class App(ctk.CTk):
 
         self._cerrar_vista()
         self.documento = documento
-        self.documento.al_cambiar_estado = self._actualizar_titulo
+        self.documento.al_cambiar_estado = self._al_cambiar_estado
         self.zona.place_forget()
         self.vista = VistaDocumento(
             self.panel, documento, documento.nombre, self.cerrar_pdf
@@ -208,6 +212,35 @@ class App(ctk.CTk):
             self.vista.actualizar_nombre(self.documento.nombre)
         self._actualizar_titulo()
         return True
+
+    def deshacer(self) -> None:
+        if self.vista is not None:
+            self.vista.deshacer()
+
+    def rehacer(self) -> None:
+        if self.vista is not None:
+            self.vista.rehacer()
+
+    def _escribiendo(self) -> bool:
+        """True si el cursor está en una casilla de texto (ahí Ctrl + Z deshace lo tecleado, no el PDF)."""
+        try:
+            return isinstance(self.focus_get(), (tk.Text, tk.Entry))
+        except (KeyError, tk.TclError):
+            return False
+
+    def _atajo_deshacer(self, _evento=None) -> None:
+        if not self._escribiendo():
+            self.deshacer()
+
+    def _atajo_rehacer(self, _evento=None) -> None:
+        if not self._escribiendo():
+            self.rehacer()
+
+    def _al_cambiar_estado(self) -> None:
+        """El documento cambió: se actualiza el título y los botones Deshacer / Rehacer."""
+        self._actualizar_titulo()
+        if self.vista is not None:
+            self.vista.actualizar_historial()
 
     def _proximamente(self, nombre: str) -> None:
         messagebox.showinfo(

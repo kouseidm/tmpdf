@@ -36,7 +36,7 @@ HERRAMIENTAS = (
     ("texto", "Texto"),
 )
 TAMANOS_TEXTO = (
-    "4", "6", "8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28",
+    "6", "8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28",
     "32", "36", "48", "60", "72", "96", "120", "150", "200",
 )
 RESERVA_MAX = 8    # páginas ya dibujadas que se guardan por si el usuario vuelve
@@ -201,6 +201,14 @@ class _ColumnaPaginas(tk.Canvas):
             return None
         return i, x - x0, y - y0
 
+    def refrescar_todo(self) -> None:
+        """Vuelve a dibujar todas las páginas (por ejemplo después de deshacer o rehacer)."""
+        for i in list(self._items):
+            _foto, ids = self._items.pop(i)
+            self.delete(*ids)
+        self._reserva.clear()
+        self._dibujar()
+
     def origen(self, i):
         """Esquina superior izquierda de la página `i` en coordenadas del canvas."""
         ancho, _alto = self._tams[i]
@@ -357,6 +365,7 @@ class VistaDocumento(ctk.CTkFrame):
         self.paginas.definir_tamanos(self._tams_principal())
         self.paginas.terminar_cambio()
         self._actualizar_indicadores()
+        self.actualizar_historial()
 
     @staticmethod
     def _abreviar(nombre) -> str:
@@ -416,6 +425,19 @@ class VistaDocumento(ctk.CTkFrame):
         self._entrada_pagina.bind("<FocusIn>", lambda _e: self._cambiar_edicion(True))
         self._entrada_pagina.bind("<FocusOut>", lambda _e: self._cambiar_edicion(False))
 
+        # Deshacer y rehacer: se empaquetan antes que el nombre, que es el que cede espacio.
+        self._iconos_historial = {}
+        self._botones_historial = {}
+        for clave, comando in (("deshacer", self.deshacer), ("rehacer", self.rehacer)):
+            normal = graficos.crear_icono(clave, 18, graficos.COLOR_ICONO)
+            apagado = graficos.crear_icono(clave, 18, graficos.COLOR_ICONO_DESACTIVADO)
+            self._iconos_historial[clave] = (normal, apagado)
+            boton = ctk.CTkButton(
+                barra, text="", image=normal, command=comando, width=34, **self._estilo_btn()
+            )
+            boton.pack(side="left", padx=(10 if clave == "deshacer" else 3, 0), pady=7)
+            self._botones_historial[clave] = boton
+
         self._etiqueta_nombre = ctk.CTkLabel(
             barra,
             text=self._abreviar(nombre),
@@ -423,7 +445,7 @@ class VistaDocumento(ctk.CTkFrame):
             text_color=tema.TEXTO,
             font=ctk.CTkFont(size=14, weight="bold"),
         )
-        self._etiqueta_nombre.pack(side="left", padx=(14, 8))
+        self._etiqueta_nombre.pack(side="left", padx=(12, 8))
 
     def _crear_cuerpo(self) -> None:
         cuerpo = ctk.CTkFrame(self, fg_color="transparent")
@@ -777,7 +799,7 @@ class VistaDocumento(ctk.CTkFrame):
         try:
             cantidad = self.documento.marcar_texto(indice, tipo, rect, color)
         except ErrorPDF as error:
-            messagebox.showerror("TMPDF", str(error), parent=self.winfo_toplevel())
+            self._error(error)
             return None
         if cantidad:
             self.paginas.refrescar(indice)
@@ -831,7 +853,7 @@ class VistaDocumento(ctk.CTkFrame):
         try:
             cambiados = self.documento.escribir_texto(indice, texto, x, y, estilo)
         except ErrorPDF as error:
-            messagebox.showerror("TMPDF", str(error), parent=self.winfo_toplevel())
+            self._error(error)
             return
         self.paginas.refrescar(indice)
         self.miniaturas.refrescar(indice)
@@ -846,7 +868,45 @@ class VistaDocumento(ctk.CTkFrame):
     # ---------------------------------------------------------- selección
 
     def _error(self, error) -> None:
+        """Muestra el error. Si un cambio falló, el PDF se restauró: se vuelven a dibujar las páginas."""
         messagebox.showerror("TMPDF", str(error), parent=self.winfo_toplevel())
+        self._redibujar_todo()
+
+    def _redibujar_todo(self) -> None:
+        self.paginas.refrescar_todo()
+        self.miniaturas.refrescar_todo()
+
+    # ------------------------------------------------------ deshacer y rehacer
+
+    def deshacer(self) -> None:
+        self._recorrer_historial(self.documento.deshacer)
+
+    def rehacer(self) -> None:
+        self._recorrer_historial(self.documento.rehacer)
+
+    def _recorrer_historial(self, operacion) -> None:
+        self.confirmar_texto_pendiente()  # un texto a medio escribir se coloca primero
+        try:
+            operacion()
+        except ErrorPDF as error:
+            self._error(error)
+            return
+        self.seleccion.deseleccionar()  # el objeto seleccionado puede haber desaparecido
+        self._redibujar_todo()
+        self.actualizar_historial()
+
+    def actualizar_historial(self) -> None:
+        """Activa o apaga los botones Deshacer y Rehacer según lo que se pueda hacer."""
+        estados = {
+            "deshacer": self.documento.puede_deshacer,
+            "rehacer": self.documento.puede_rehacer,
+        }
+        for clave, activo in estados.items():
+            normal, apagado = self._iconos_historial[clave]
+            self._botones_historial[clave].configure(
+                state="normal" if activo else "disabled",
+                image=normal if activo else apagado,
+            )
 
     def _refrescar_pagina(self, indice) -> None:
         self.paginas.refrescar(indice)

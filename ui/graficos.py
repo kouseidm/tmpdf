@@ -161,6 +161,22 @@ def _seleccion(p):
     p.linea([(5, 3), (5, 18.5), (9, 15), (12, 21), (14.5, 19.8), (11.5, 14), (17, 14), (5, 3)])
 
 
+def _flecha_curva(p, espejo):
+    # flecha que da la vuelta: punta arriba a la izquierda y cuerpo curvo hacia la derecha
+    def f(pts):
+        return [(24 - x if espejo else x, y) for x, y in pts]
+    p.linea(f([(9, 5), (4, 10), (9, 15)]))
+    p.linea(f([(4, 10), (13, 10), (17.5, 11.5), (19.5, 15), (17.5, 18.5), (13, 20), (8, 20)]))
+
+
+def _deshacer(p):
+    _flecha_curva(p, espejo=False)
+
+
+def _rehacer(p):
+    _flecha_curva(p, espejo=True)
+
+
 _ICONOS = {
     "carpeta": _carpeta,
     "unir": _unir,
@@ -174,6 +190,8 @@ _ICONOS = {
     "tachar": _tachar,
     "texto": _texto,
     "seleccion": _seleccion,
+    "deshacer": _deshacer,
+    "rehacer": _rehacer,
 }
 
 
