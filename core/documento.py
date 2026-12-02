@@ -15,7 +15,7 @@ except ImportError:  # pragma: no cover
 
 from PIL import Image
 
-from core import anotaciones
+from core import anotaciones, objetos
 from core import texto as modulo_texto
 
 
@@ -118,6 +118,62 @@ class DocumentoPDF:
             raise ErrorPDF("No se pudo escribir el texto en la página.") from error
         self.marcar_modificado()
         return cambiados
+
+    # ------------------------------------------------------------ objetos
+
+    def _pagina(self, indice: int):
+        if self._doc is None:
+            raise ErrorPDF("El documento ya está cerrado.")
+        return self._doc[indice]
+
+    def objeto_en(self, indice: int, x: float, y: float):
+        """El objeto (texto, resaltado...) que hay en el punto (x, y) en puntos, o None."""
+        pagina = self._pagina(indice)
+        try:
+            return objetos.objeto_en(pagina, x, y)
+        except Exception as error:
+            raise ErrorPDF("No se pudo buscar el objeto en la página.") from error
+
+    def leer_texto_objeto(self, indice: int, objeto):
+        """(texto, estilo) de un objeto de texto."""
+        pagina = self._pagina(indice)
+        try:
+            return objetos.leer_texto(pagina, objeto.xref)
+        except ValueError as error:
+            raise ErrorPDF(str(error)) from error
+        except Exception as error:
+            raise ErrorPDF("No se pudo leer el texto seleccionado.") from error
+
+    def mover_objeto(self, indice: int, objeto, dx: float, dy: float):
+        """Mueve un objeto de texto `dx`, `dy` puntos. Devuelve el objeto ya movido."""
+        nuevo, _cambiados = self._cambiar_texto(indice, objeto, None, None, dx, dy, "mover")
+        return nuevo
+
+    def editar_texto_objeto(self, indice: int, objeto, texto=None, estilo=None):
+        """Cambia el texto y/o el estilo (None = dejarlo igual). Devuelve (objeto, caracteres cambiados)."""
+        return self._cambiar_texto(indice, objeto, texto, estilo, 0.0, 0.0, "editar")
+
+    def _cambiar_texto(self, indice, objeto, texto, estilo, dx, dy, verbo):
+        pagina = self._pagina(indice)
+        try:
+            resultado = objetos.reemplazar_texto(pagina, objeto.xref, texto, estilo, dx, dy)
+        except ValueError as error:
+            raise ErrorPDF(str(error)) from error
+        except Exception as error:
+            raise ErrorPDF(f"No se pudo {verbo} el texto.") from error
+        self.marcar_modificado()
+        return resultado
+
+    def borrar_objeto(self, indice: int, objeto) -> None:
+        """Quita un objeto de la página."""
+        pagina = self._pagina(indice)
+        try:
+            objetos.borrar_objeto(pagina, objeto.xref)
+        except ValueError as error:
+            raise ErrorPDF(str(error)) from error
+        except Exception as error:
+            raise ErrorPDF("No se pudo borrar el objeto.") from error
+        self.marcar_modificado()
 
     # ------------------------------------------------------------ guardado
 

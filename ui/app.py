@@ -1,4 +1,5 @@
 import os
+import traceback
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
@@ -31,7 +32,7 @@ class App(ctk.CTk):
         super().__init__(fg_color=tema.FONDO)
         self.title(TITULO)
         self.geometry("1100x700")
-        self.minsize(900, 560)
+        self.minsize(1000, 560)
 
         self.documento = None
         self.vista = None
@@ -49,6 +50,7 @@ class App(ctk.CTk):
         self.bind("<Control-s>", lambda _evento: self.guardar())
         self.bind("<Control-S>", lambda _evento: self.guardar_como())  # Ctrl + Shift + S
         self.protocol("WM_DELETE_WINDOW", self._al_salir)
+        self.report_callback_exception = self._error_inesperado
 
     # ------------------------------------------------------------ diseño
 
@@ -210,6 +212,13 @@ class App(ctk.CTk):
     def _proximamente(self, nombre: str) -> None:
         messagebox.showinfo(
             TITULO, f"«{nombre}» estará disponible en una próxima etapa.", parent=self
+        )
+
+    def _error_inesperado(self, tipo, valor, traza) -> None:
+        """Tkinter solo imprime los errores de los eventos en la terminal; aquí también se muestran."""
+        traceback.print_exception(tipo, valor, traza)
+        messagebox.showerror(
+            TITULO, f"Ocurrió un error inesperado:\n\n{tipo.__name__}: {valor}", parent=self
         )
 
     def _al_salir(self) -> None:

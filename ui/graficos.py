@@ -156,6 +156,11 @@ def _texto(p):
     p.linea([(8, 14), (16, 14)])
 
 
+def _seleccion(p):
+    # flecha de cursor
+    p.linea([(5, 3), (5, 18.5), (9, 15), (12, 21), (14.5, 19.8), (11.5, 14), (17, 14), (5, 3)])
+
+
 _ICONOS = {
     "carpeta": _carpeta,
     "unir": _unir,
@@ -168,6 +173,7 @@ _ICONOS = {
     "subrayar": _subrayar,
     "tachar": _tachar,
     "texto": _texto,
+    "seleccion": _seleccion,
 }
 
 

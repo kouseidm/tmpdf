@@ -16,6 +16,7 @@ from core.documento import ErrorPDF
 from core.texto import COLORES_TEXTO, FAMILIAS, EstiloTexto
 from ui import graficos, tema
 from ui.herramienta_marcado import HerramientaMarcado
+from ui.herramienta_seleccion import HerramientaSeleccion
 from ui.herramienta_texto import HerramientaTexto
 
 PX_POR_PUNTO = 96 / 72  # 100 % = tamaño en pantalla a 96 ppp (como otros visores)
@@ -28,12 +29,16 @@ SEPARACION = 14    # espacio entre páginas
 ANCHO_MINIATURA = 112
 ETIQUETA = 20      # alto reservado para el número bajo cada miniatura
 HERRAMIENTAS = (
+    ("seleccion", "Seleccionar"),
     ("resaltar", "Resaltar"),
     ("subrayar", "Subrayar"),
     ("tachar", "Tachar"),
     ("texto", "Texto"),
 )
-TAMANOS_TEXTO = ("8", "10", "12", "14", "16", "18", "24", "32", "48", "72")
+TAMANOS_TEXTO = (
+    "4", "6", "8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28",
+    "32", "36", "48", "60", "72", "96", "120", "150", "200",
+)
 RESERVA_MAX = 8    # páginas ya dibujadas que se guardan por si el usuario vuelve
 
 
@@ -196,6 +201,11 @@ class _ColumnaPaginas(tk.Canvas):
             return None
         return i, x - x0, y - y0
 
+    def origen(self, i):
+        """Esquina superior izquierda de la página `i` en coordenadas del canvas."""
+        ancho, _alto = self._tams[i]
+        return self._ancho_region / 2 - ancho / 2, self._ys[i]
+
     def refrescar(self, i) -> None:
         """Vuelve a dibujar la página `i` (por ejemplo después de marcar texto)."""
         if i in self._items:
@@ -267,6 +277,7 @@ class _ColumnaPaginas(tk.Canvas):
         for k in visibles:
             if k not in self._items:
                 self._crear(k)
+        self.tag_raise("seleccion")  # el recuadro de selección debe quedar sobre las páginas
 
     def marcar(self, i) -> None:
         """Resalta la página `i` (solo tiene efecto si hay color de resalte)."""
@@ -482,6 +493,18 @@ class VistaDocumento(ctk.CTkFrame):
             lambda: self.zoom * PX_POR_PUNTO,
             self._estilo_texto,
             self._escribir,
+            self.paginas.origen,
+        )
+        self.seleccion = HerramientaSeleccion(
+            self.paginas,
+            self.paginas.ubicar,
+            self.paginas.origen,
+            lambda: self.zoom * PX_POR_PUNTO,
+            self._buscar_objeto,
+            self._mover_objeto,
+            self._borrar_objeto,
+            self._editar_objeto,
+            self._al_cambiar_seleccion,
         )
 
     def _enlazar_teclas(self) -> None:
@@ -535,7 +558,7 @@ class VistaDocumento(ctk.CTkFrame):
                 image=icono,
                 compound="left",
                 command=lambda t=tipo: self._elegir_herramienta(t),
-                width=96,
+                width=108 if tipo == "seleccion" else 90,
                 **self._estilo_btn(),
             )
             boton.pack(side="left", padx=(8, 0), pady=7)
@@ -579,6 +602,7 @@ class VistaDocumento(ctk.CTkFrame):
         self._menu_fuente = ctk.CTkOptionMenu(
             barra,
             values=list(FAMILIAS),
+            command=lambda _valor: self._aplicar_estilo_a_seleccion(),
             width=110,
             height=30,
             fg_color=tema.BOTON,
@@ -596,6 +620,7 @@ class VistaDocumento(ctk.CTkFrame):
         self._combo_tamano = ctk.CTkComboBox(
             barra,
             values=list(TAMANOS_TEXTO),
+            command=lambda _valor: self._aplicar_estilo_a_seleccion(),
             width=72,
             height=30,
             fg_color=tema.BOTON,
@@ -609,6 +634,7 @@ class VistaDocumento(ctk.CTkFrame):
             font=ctk.CTkFont(size=13),
         )
         self._combo_tamano.set("14")
+        self._combo_tamano.bind("<Return>", lambda _e: self._aplicar_estilo_a_seleccion())
         self._combo_tamano.pack(side="left", padx=(8, 0), pady=7)
 
         self._boton_negrita = ctk.CTkButton(
@@ -653,9 +679,15 @@ class VistaDocumento(ctk.CTkFrame):
     # ------------------------------------------------------ estado de las barras
 
     def _herramienta_activa(self):
+        if self.seleccion.activa:
+            return "seleccion"
         if self.texto.activa:
             return "texto"
         return self.marcado.tipo if self.marcado.activa else None
+
+    def _seleccion_es_texto(self) -> bool:
+        objeto = self.seleccion.objeto
+        return objeto is not None and objeto.tipo == "texto"
 
     def _actualizar_herramientas(self) -> None:
         activa = self._herramienta_activa()
@@ -668,14 +700,21 @@ class VistaDocumento(ctk.CTkFrame):
         for nombre, boton in self._botones_color.items():
             boton.configure(border_width=2 if nombre == self.marcado.color else 0)
 
-        # Colores del marcado y opciones de texto: cada uno aparece con su herramienta
-        if activa == "texto":
-            self._marco_colores.pack_forget()
+        # Colores del marcado y opciones de texto: cada uno aparece con su herramienta.
+        # Con "Seleccionar" la barra de texto queda siempre visible: si apareciera solo al
+        # seleccionar, empujaría el visor hacia abajo y el segundo clic de un doble clic
+        # caería fuera del texto.
+        con_barra_texto = activa in ("texto", "seleccion")
+        con_colores = activa not in ("texto", "seleccion")
+        if con_barra_texto:
             self._barra_texto.grid()
         else:
             self._barra_texto.grid_remove()
+        if con_colores:
             if not self._marco_colores.winfo_ismapped():
                 self._marco_colores.pack(side="left", fill="y")
+        else:
+            self._marco_colores.pack_forget()
         self._actualizar_barra_texto()
 
     def _actualizar_barra_texto(self) -> None:
@@ -701,9 +740,10 @@ class VistaDocumento(ctk.CTkFrame):
         if self._herramienta_activa() == tipo:
             self._desactivar_herramienta()  # segundo clic en el mismo botón: apagar
             return
-        self.texto.desactivar()
-        self.marcado.desactivar()
-        if tipo == "texto":
+        self._apagar_herramientas()
+        if tipo == "seleccion":
+            self.seleccion.activar()
+        elif tipo == "texto":
             self.texto.activar()
         else:
             self.marcado.activar(tipo)
@@ -711,9 +751,13 @@ class VistaDocumento(ctk.CTkFrame):
         self._actualizar_herramientas()
         self.paginas.focus_set()
 
-    def _desactivar_herramienta(self) -> None:
+    def _apagar_herramientas(self) -> None:
         self.texto.desactivar()
         self.marcado.desactivar()
+        self.seleccion.desactivar()
+
+    def _desactivar_herramienta(self) -> None:
+        self._apagar_herramientas()
         self._actualizar_herramientas()
 
     def confirmar_texto_pendiente(self) -> None:
@@ -745,14 +789,17 @@ class VistaDocumento(ctk.CTkFrame):
     def _alternar_negrita(self) -> None:
         self._negrita = not self._negrita
         self._actualizar_barra_texto()
+        self._aplicar_estilo_a_seleccion()
 
     def _alternar_cursiva(self) -> None:
         self._cursiva = not self._cursiva
         self._actualizar_barra_texto()
+        self._aplicar_estilo_a_seleccion()
 
     def _elegir_color_texto(self, rgb) -> None:
         self._color_texto = rgb
         self._actualizar_barra_texto()
+        self._aplicar_estilo_a_seleccion()
 
     def _otro_color_texto(self) -> None:
         _rgb, hexa = colorchooser.askcolor(
@@ -795,6 +842,99 @@ class VistaDocumento(ctk.CTkFrame):
                 "y se cambiaron por «?».",
                 parent=self.winfo_toplevel(),
             )
+
+    # ---------------------------------------------------------- selección
+
+    def _error(self, error) -> None:
+        messagebox.showerror("TMPDF", str(error), parent=self.winfo_toplevel())
+
+    def _refrescar_pagina(self, indice) -> None:
+        self.paginas.refrescar(indice)
+        self.miniaturas.refrescar(indice)
+
+    def _buscar_objeto(self, indice, x, y):
+        """Qué objeto hay en el punto (x, y) en puntos de la página (None si no hay)."""
+        try:
+            return self.documento.objeto_en(indice, x, y)
+        except ErrorPDF:
+            return None
+
+    def _mover_objeto(self, indice, objeto, dx, dy):
+        try:
+            nuevo = self.documento.mover_objeto(indice, objeto, dx, dy)
+        except ErrorPDF as error:
+            self._error(error)
+            return None
+        self._refrescar_pagina(indice)
+        return nuevo
+
+    def _borrar_objeto(self, indice, objeto) -> bool:
+        try:
+            self.documento.borrar_objeto(indice, objeto)
+        except ErrorPDF as error:
+            self._error(error)
+            return False
+        self._refrescar_pagina(indice)
+        return True
+
+    def _editar_objeto(self, indice, objeto) -> None:
+        """Doble clic en un texto: abre la cajita para cambiar lo escrito."""
+        try:
+            texto, estilo = self.documento.leer_texto_objeto(indice, objeto)
+        except ErrorPDF as error:
+            self._error(error)
+            return
+        self.texto.editar(
+            indice,
+            objeto.rect[0],
+            objeto.rect[1],
+            texto,
+            estilo,
+            lambda nuevo: self._reemplazar_objeto(indice, objeto, nuevo, None),
+        )
+
+    def _reemplazar_objeto(self, indice, objeto, texto, estilo) -> None:
+        """Cambia el texto y/o el estilo de un objeto de texto (None = dejarlo igual)."""
+        try:
+            nuevo, cambiados = self.documento.editar_texto_objeto(indice, objeto, texto, estilo)
+        except ErrorPDF as error:
+            self._error(error)
+            self.seleccion.redibujar()
+            return
+        self._refrescar_pagina(indice)
+        self.seleccion.seleccionar(indice, nuevo)  # el objeto nuevo reemplaza al anterior
+        if cambiados:
+            messagebox.showinfo(
+                "TMPDF",
+                f"{cambiados} carácter(es) no son compatibles con esta fuente "
+                "y se cambiaron por «?».",
+                parent=self.winfo_toplevel(),
+            )
+
+    def _aplicar_estilo_a_seleccion(self) -> None:
+        """Si hay un texto seleccionado, le aplica lo que está elegido en la barra de Texto."""
+        if not self.seleccion.activa or not self._seleccion_es_texto():
+            return
+        self._reemplazar_objeto(
+            self.seleccion.indice, self.seleccion.objeto, None, self._estilo_texto()
+        )
+
+    def _al_cambiar_seleccion(self) -> None:
+        """Se eligió (o se soltó) un objeto: la barra de Texto muestra el estilo de ese texto."""
+        if self._seleccion_es_texto():
+            try:
+                _texto, estilo = self.documento.leer_texto_objeto(
+                    self.seleccion.indice, self.seleccion.objeto
+                )
+            except ErrorPDF:
+                estilo = None
+            if estilo is not None:
+                self._menu_fuente.set(estilo.familia)
+                self._combo_tamano.set(f"{estilo.tamano:g}")
+                self._negrita = estilo.negrita
+                self._cursiva = estilo.cursiva
+                self._color_texto = estilo.color
+        self._actualizar_herramientas()
 
     # ---------------------------------------------------------- renderizado
 
@@ -851,10 +991,12 @@ class VistaDocumento(ctk.CTkFrame):
         self.paginas.restaurar_ancla(pagina, fraccion)
         self.paginas.centrar_horizontal()
         self.paginas.terminar_cambio()
+        self.seleccion.redibujar()
         self._actualizar_indicadores()
 
     def _al_redimensionar(self) -> None:
         self.confirmar_texto_pendiente()
+        self.seleccion.redibujar()
         if self.paginas.winfo_width() < 60:
             return
         if not self._listo:
