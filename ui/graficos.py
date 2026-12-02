@@ -113,6 +113,14 @@ def _guardar(p):
     p.rectangulo(7, 14, 17, 20, 1)
 
 
+def _guardar_como(p):
+    p.rectangulo(3, 3, 16, 16, 2)
+    p.linea([(6.5, 3), (6.5, 6.5), (12.5, 6.5), (12.5, 3)])
+    p.rectangulo(6, 10.5, 13, 16, 1)
+    p.linea([(19, 16.5), (19, 21.5)])
+    p.linea([(16.5, 19), (21.5, 19)])
+
+
 def _archivo_mas(p):
     p.linea([(14, 3), (7, 3), (5, 5), (5, 19), (7, 21), (12, 21)])
     p.linea([(14, 3), (19, 8), (19, 12)])
@@ -127,6 +135,7 @@ _ICONOS = {
     "dividir": _dividir,
     "rotar": _rotar,
     "guardar": _guardar,
+    "guardar_como": _guardar_como,
     "archivo_mas": _archivo_mas,
 }
 

@@ -15,10 +15,13 @@ BOTONES = (
     ("dividir", "Dividir", "dividir"),
     ("rotar", "Rotar", "rotar"),
     ("guardar", "Guardar", "guardar"),
+    ("guardar_como", "Guardar como", "guardar_como"),
 )
 
 # Botones que solo tienen sentido con un PDF abierto.
-NECESITAN_PDF = {"rotar", "guardar"}
+NECESITAN_PDF = {"rotar", "guardar", "guardar_como"}
+
+TITULO = "TMPDF"
 
 
 class App(ctk.CTk):
@@ -26,7 +29,7 @@ class App(ctk.CTk):
 
     def __init__(self) -> None:
         super().__init__(fg_color=tema.FONDO)
-        self.title("TMPDF")
+        self.title(TITULO)
         self.geometry("1100x700")
         self.minsize(900, 560)
 
@@ -43,6 +46,8 @@ class App(ctk.CTk):
         self._actualizar_botones()
 
         self.bind("<Control-o>", lambda _evento: self.abrir_pdf())
+        self.bind("<Control-s>", lambda _evento: self.guardar())
+        self.bind("<Control-S>", lambda _evento: self.guardar_como())  # Ctrl + Shift + S
         self.protocol("WM_DELETE_WINDOW", self._al_salir)
 
     # ------------------------------------------------------------ diseño
@@ -57,7 +62,7 @@ class App(ctk.CTk):
 
         ctk.CTkLabel(
             barra,
-            text="TMPDF",
+            text=TITULO,
             font=ctk.CTkFont(size=24, weight="bold"),
             text_color=tema.TEXTO,
         ).pack(padx=20, pady=(26, 18))
@@ -67,7 +72,8 @@ class App(ctk.CTk):
             "unir": lambda: self._proximamente("Unir"),
             "dividir": lambda: self._proximamente("Dividir"),
             "rotar": lambda: self._proximamente("Rotar"),
-            "guardar": lambda: self._proximamente("Guardar"),
+            "guardar": self.guardar,
+            "guardar_como": self.guardar_como,
         }
 
         for clave, texto, icono in BOTONES:
@@ -119,40 +125,106 @@ class App(ctk.CTk):
             return
         if not self._es_pdf(ruta):
             messagebox.showerror(
-                "TMPDF", "El archivo seleccionado no parece ser un PDF válido.", parent=self
+                TITULO, "El archivo seleccionado no parece ser un PDF válido.", parent=self
             )
+            return
+
+        # Si el PDF actual tiene cambios sin guardar, se pregunta antes de reemplazarlo.
+        if not self._confirmar_cambios():
             return
 
         try:
             documento = DocumentoPDF(ruta)
         except ErrorPDF as error:
-            messagebox.showerror("TMPDF", str(error), parent=self)
+            messagebox.showerror(TITULO, str(error), parent=self)
             return
 
         self._cerrar_vista()
         self.documento = documento
+        self.documento.al_cambiar_estado = self._actualizar_titulo
         self.zona.place_forget()
         self.vista = VistaDocumento(
-            self.panel, documento, os.path.basename(ruta), self.cerrar_pdf
+            self.panel, documento, documento.nombre, self.cerrar_pdf
         )
         self.vista.pack(fill="both", expand=True, padx=12, pady=12)
         self._actualizar_botones()
+        self._actualizar_titulo()
 
     def cerrar_pdf(self) -> None:
+        if not self._confirmar_cambios():
+            return
         self._cerrar_vista()
         self.zona.place(relx=0.5, rely=0.5, anchor="center")
         self._actualizar_botones()
+        self._actualizar_titulo()
+
+    def guardar(self) -> bool:
+        """Guarda sobre el mismo archivo. Devuelve True si quedó guardado."""
+        if self.documento is None:
+            return False
+        if not self.documento.modificado:
+            messagebox.showinfo(TITULO, "No hay cambios que guardar.", parent=self)
+            return True
+        return self._guardar_en(None)
+
+    def guardar_como(self) -> bool:
+        """Pide un nombre y guarda una copia con él. Devuelve True si se guardó."""
+        if self.documento is None:
+            return False
+        ruta = filedialog.asksaveasfilename(
+            parent=self,
+            title="Guardar como",
+            defaultextension=".pdf",
+            initialdir=os.path.dirname(self.documento.ruta),
+            initialfile=self.documento.nombre,
+            filetypes=[("Archivos PDF", "*.pdf")],
+        )
+        if not ruta:
+            return False
+        return self._guardar_en(ruta)
+
+    def _guardar_en(self, ruta) -> bool:
+        try:
+            if ruta is None:
+                self.documento.guardar()
+            else:
+                self.documento.guardar_como(ruta)
+        except ErrorPDF as error:
+            messagebox.showerror(TITULO, str(error), parent=self)
+            return False
+        if self.vista is not None:
+            self.vista.actualizar_nombre(self.documento.nombre)
+        self._actualizar_titulo()
+        return True
 
     def _proximamente(self, nombre: str) -> None:
         messagebox.showinfo(
-            "TMPDF", f"«{nombre}» estará disponible en una próxima etapa.", parent=self
+            TITULO, f"«{nombre}» estará disponible en una próxima etapa.", parent=self
         )
 
     def _al_salir(self) -> None:
+        if not self._confirmar_cambios():
+            return
         self._cerrar_vista()
         self.destroy()
 
     # ----------------------------------------------------------- ayudas
+
+    def _confirmar_cambios(self) -> bool:
+        """True si se puede seguir (no había cambios, se guardaron o se descartaron)."""
+        if self.documento is None or not self.documento.modificado:
+            return True
+        respuesta = messagebox.askyesnocancel(
+            TITULO,
+            f"«{self.documento.nombre}» tiene cambios sin guardar.\n\n"
+            "¿Quieres guardarlos antes de continuar?",
+            parent=self,
+        )
+        if respuesta is None:  # Cancelar
+            return False
+        if respuesta:  # Sí: guardar
+            return self.guardar()
+        return True  # No: descartar
 
     def _cerrar_vista(self) -> None:
         """Destruye la vista actual y cierra el PDF (primero la vista, luego el archivo)."""
@@ -160,8 +232,16 @@ class App(ctk.CTk):
             self.vista.destroy()
             self.vista = None
         if self.documento is not None:
+            self.documento.al_cambiar_estado = None
             self.documento.cerrar()
             self.documento = None
+
+    def _actualizar_titulo(self) -> None:
+        if self.documento is None:
+            self.title(TITULO)
+            return
+        marca = " *" if self.documento.modificado else ""
+        self.title(f"{TITULO} - {self.documento.nombre}{marca}")
 
     @staticmethod
     def _es_pdf(ruta: str) -> bool:

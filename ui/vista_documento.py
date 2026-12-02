@@ -307,6 +307,14 @@ class VistaDocumento(ctk.CTkFrame):
         self.paginas.terminar_cambio()
         self._actualizar_indicadores()
 
+    @staticmethod
+    def _abreviar(nombre) -> str:
+        return nombre if len(nombre) <= 36 else nombre[:33] + "…"
+
+    def actualizar_nombre(self, nombre) -> None:
+        """Cambia el nombre que se ve en la barra (por ejemplo después de Guardar como)."""
+        self._etiqueta_nombre.configure(text=self._abreviar(nombre))
+
     # ------------------------------------------------------------ diseño
 
     def _boton(self, padre, texto, comando, ancho):
@@ -357,14 +365,14 @@ class VistaDocumento(ctk.CTkFrame):
         self._entrada_pagina.bind("<FocusIn>", lambda _e: self._cambiar_edicion(True))
         self._entrada_pagina.bind("<FocusOut>", lambda _e: self._cambiar_edicion(False))
 
-        corto = nombre if len(nombre) <= 36 else nombre[:33] + "…"
-        ctk.CTkLabel(
+        self._etiqueta_nombre = ctk.CTkLabel(
             barra,
-            text=corto,
+            text=self._abreviar(nombre),
             anchor="w",
             text_color=tema.TEXTO,
             font=ctk.CTkFont(size=14, weight="bold"),
-        ).pack(side="left", padx=(14, 8))
+        )
+        self._etiqueta_nombre.pack(side="left", padx=(14, 8))
 
     def _crear_cuerpo(self) -> None:
         cuerpo = ctk.CTkFrame(self, fg_color="transparent")

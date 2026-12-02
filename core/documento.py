@@ -1,8 +1,12 @@
-"""Acceso a un PDF abierto: tamaños de página y renderizado con PyMuPDF.
+"""Acceso a un PDF abierto: tamaños de página, renderizado y guardado (PyMuPDF).
 
 No sabe nada de la interfaz: solo abre el archivo y entrega datos e imágenes.
+El PDF se carga en memoria, así que el archivo original no queda bloqueado
+y se puede guardar encima de él sin problemas en Windows.
 """
 import os
+import tempfile
+import time
 
 try:
     import pymupdf as fitz  # nombre nuevo (PyMuPDF >= 1.24.3)
@@ -13,23 +17,29 @@ from PIL import Image
 
 
 class ErrorPDF(Exception):
-    """El PDF no se pudo abrir o no se puede usar."""
+    """El PDF no se pudo abrir, guardar o usar."""
 
 
 class DocumentoPDF:
     """Un PDF abierto. Recuerda llamar a `cerrar()` cuando ya no se use."""
 
     def __init__(self, ruta: str) -> None:
-        self.ruta = ruta
-        self.nombre = os.path.basename(ruta)
+        self.ruta = os.path.abspath(ruta)
+        self.nombre = os.path.basename(self.ruta)
+        self.modificado = False
+        self.al_cambiar_estado = None  # función sin argumentos; la interfaz la usa para el título
         self._doc = None
 
         try:
-            doc = fitz.open(ruta)
+            with open(self.ruta, "rb") as archivo:
+                datos = archivo.read()
+        except OSError as error:
+            raise ErrorPDF("No se pudo leer el archivo. Revisa que exista y que puedas abrirlo.") from error
+
+        try:
+            doc = fitz.open(stream=datos, filetype="pdf")
         except Exception as error:
-            raise ErrorPDF(
-                "No se pudo abrir el archivo. Puede estar dañado o en uso por otro programa."
-            ) from error
+            raise ErrorPDF("No se pudo abrir el archivo. Puede estar dañado.") from error
 
         if doc.needs_pass:
             doc.close()
@@ -44,6 +54,8 @@ class DocumentoPDF:
         self._doc = doc
         # Tamaño de cada página en puntos (1 pt = 1/72 pulgada), ya con la rotación aplicada.
         self._tamanos = [(doc[i].rect.width, doc[i].rect.height) for i in range(doc.page_count)]
+
+    # ----------------------------------------------------------- lectura
 
     @property
     def total_paginas(self) -> int:
@@ -60,6 +72,80 @@ class DocumentoPDF:
         pagina = self._doc[indice]
         pix = pagina.get_pixmap(matrix=fitz.Matrix(escala, escala), alpha=False)
         return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
+    # ------------------------------------------------------------ cambios
+
+    def marcar_modificado(self) -> None:
+        """Las herramientas de edición llaman a esto cada vez que cambian el PDF."""
+        if not self.modificado:
+            self.modificado = True
+            self._avisar_estado()
+
+    def _avisar_estado(self) -> None:
+        if self.al_cambiar_estado:
+            self.al_cambiar_estado()
+
+    # ------------------------------------------------------------ guardado
+
+    def guardar(self) -> None:
+        """Guarda sobre el archivo actual."""
+        self.guardar_como(self.ruta)
+
+    def guardar_como(self, destino: str) -> None:
+        """Guarda en `destino`; desde ahora el documento pasa a ser ese archivo.
+
+        Es un guardado seguro: primero se escribe un archivo temporal completo
+        y solo después reemplaza al destino. Si algo falla, el archivo anterior
+        queda intacto.
+        """
+        if self._doc is None:
+            raise ErrorPDF("El documento ya está cerrado.")
+        destino = os.path.abspath(destino)
+
+        try:
+            datos = self._doc.tobytes(garbage=3, deflate=True)
+        except Exception as error:
+            raise ErrorPDF("No se pudo generar el PDF para guardarlo.") from error
+
+        temporal = None
+        try:
+            descriptor, temporal = tempfile.mkstemp(
+                prefix=".tmpdf_", suffix=".tmp", dir=os.path.dirname(destino)
+            )
+            with os.fdopen(descriptor, "wb") as archivo:
+                archivo.write(datos)
+                archivo.flush()
+                os.fsync(archivo.fileno())
+            self._reemplazar(temporal, destino)
+            temporal = None
+        except OSError as error:
+            raise ErrorPDF(
+                "No se pudo guardar el archivo. Revisa que tengas permiso en esa carpeta "
+                "y que el PDF no esté abierto en otro programa."
+            ) from error
+        finally:
+            if temporal and os.path.exists(temporal):
+                try:
+                    os.remove(temporal)
+                except OSError:
+                    pass
+
+        self.ruta = destino
+        self.nombre = os.path.basename(destino)
+        self.modificado = False
+        self._avisar_estado()
+
+    @staticmethod
+    def _reemplazar(origen: str, destino: str) -> None:
+        """os.replace con reintentos: OneDrive o el antivirus a veces bloquean el archivo un instante."""
+        for intento in range(5):
+            try:
+                os.replace(origen, destino)
+                return
+            except PermissionError:
+                if intento == 4:
+                    raise
+                time.sleep(0.25)
 
     def cerrar(self) -> None:
         if self._doc is not None:
