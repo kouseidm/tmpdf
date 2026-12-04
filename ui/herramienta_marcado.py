@@ -99,13 +99,7 @@ class HerramientaMarcado:
             max(a[1], b[1]) / k, max(a[2], b[2]) / k,
         )
         cantidad = self._al_marcar(indice, self.tipo, rect, self.color)
-        if cantidad == 0:
-            messagebox.showinfo(
-                "TMPDF",
-                "No encontré texto en esa zona.\n"
-                "Si el PDF es escaneado (una imagen), no se puede marcar.",
-                parent=self.canvas.winfo_toplevel(),
-            )
+
 
     def _limpiar_recuadro(self) -> None:
         if self._recuadro is not None:

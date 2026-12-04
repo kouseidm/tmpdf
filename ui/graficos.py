@@ -183,6 +183,41 @@ def _dibujo(p):
     p.linea([(14, 6), (18, 10)])
 
 
+def _lapiz(p):
+    _dibujo(p)
+
+
+def _marcador(p):
+    p.linea([(6, 18), (16, 8), (20, 12), (10, 22), (5, 22), (6, 18)])
+    p.linea([(14, 10), (18, 14)])
+
+
+def _rectangulo(p):
+    p.rectangulo(4, 5, 20, 19, 1)
+
+
+def _circulo(p):
+    p.circulo(12, 12, 8)
+
+
+def _triangulo(p):
+    p.linea([(12, 4), (21, 20), (3, 20), (12, 4)])
+
+
+def _linea(p):
+    p.linea([(4, 20), (20, 4)])
+
+
+def _goma(p):
+    p.linea([(5, 15), (14, 6), (21, 13), (12, 22), (5, 15)])
+    p.linea([(9, 11), (16, 18)])
+
+
+def _flecha(p):
+    p.linea([(4, 20), (19, 5)])
+    p.flecha(19, 5, math.radians(-45), largo=6)
+
+
 _ICONOS = {
     "dibujo": _dibujo,
     "carpeta": _carpeta,
@@ -199,6 +234,14 @@ _ICONOS = {
     "seleccion": _seleccion,
     "deshacer": _deshacer,
     "rehacer": _rehacer,
+    "lapiz": _lapiz,
+    "marcador": _marcador,
+    "rectangulo": _rectangulo,
+    "circulo": _circulo,
+    "triangulo": _triangulo,
+    "flecha": _flecha,
+    "linea": _linea,
+    "borrador": _goma,
 }
 
 

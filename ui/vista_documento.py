@@ -46,6 +46,7 @@ TIPOS_DIBUJO = (
     ("triangulo", "Triángulo"),
     ("flecha", "Flecha"),
     ("linea", "Línea"),
+    ("borrador", "Goma de borrar"),
 )
 GROSORES = ("1", "2", "3", "5", "8", "12", "18", "24")
 TAMANOS_TEXTO = (
@@ -53,6 +54,55 @@ TAMANOS_TEXTO = (
     "32", "36", "48", "60", "72", "96", "120", "150", "200",
 )
 RESERVA_MAX = 8    # páginas ya dibujadas que se guardan por si el usuario vuelve
+
+
+class _Tooltip:
+    """Ayuda emergente pequeña para los botones que solo muestran un icono."""
+
+    def __init__(self, widget, texto):
+        self.widget = widget
+        self.texto = texto
+        self._trabajo = None
+        self._ventana = None
+        widget.bind("<Enter>", self._programar, add="+")
+        widget.bind("<Leave>", self._ocultar, add="+")
+        widget.bind("<ButtonPress>", self._ocultar, add="+")
+
+    def _programar(self, _evento=None):
+        self._cancelar_trabajo()
+        self._trabajo = self.widget.after(450, self._mostrar)
+
+    def _mostrar(self):
+        self._trabajo = None
+        if not self.widget.winfo_exists():
+            return
+        self._ventana = tk.Toplevel(self.widget)
+        self._ventana.wm_overrideredirect(True)
+        etiqueta = tk.Label(
+            self._ventana, text=self.texto, bg="#1F2937", fg="#FFFFFF",
+            padx=8, pady=4, font=("Segoe UI", 9),
+        )
+        etiqueta.pack()
+        self._ventana.geometry(
+            f"+{self.widget.winfo_rootx()}+{self.widget.winfo_rooty() + self.widget.winfo_height() + 4}"
+        )
+
+    def _cancelar_trabajo(self):
+        if self._trabajo is not None:
+            try:
+                self.widget.after_cancel(self._trabajo)
+            except tk.TclError:
+                pass
+            self._trabajo = None
+
+    def _ocultar(self, _evento=None):
+        self._cancelar_trabajo()
+        if self._ventana is not None:
+            try:
+                self._ventana.destroy()
+            except tk.TclError:
+                pass
+            self._ventana = None
 
 
 class _ColumnaPaginas(tk.Canvas):
@@ -543,6 +593,8 @@ class VistaDocumento(ctk.CTkFrame):
             lambda: self.zoom * PX_POR_PUNTO,
             self._estilo_trazo,
             self._dibujar,
+            self._buscar_dibujos,
+            self._borrar_dibujos,
         )
         self.seleccion = HerramientaSeleccion(
             self.paginas,
@@ -916,24 +968,33 @@ class VistaDocumento(ctk.CTkFrame):
         # Cada tipo recuerda su color y grosor (el marcador empieza amarillo y grueso).
         self._ajustes_dibujo = {t: ["rojo", "2"] for t, _ in TIPOS_DIBUJO}
         self._ajustes_dibujo["marcador"] = ["amarillo", "12"]
+        self._ajustes_dibujo["borrador"] = ["rojo", "12"]
 
         self._botones_dibujo = {}
+        self._iconos_dibujo = []
+        self._ayudas_dibujo = []
         for tipo, texto in TIPOS_DIBUJO:
+            icono = graficos.crear_icono(tipo, 18, graficos.COLOR_ICONO)
+            self._iconos_dibujo.append(icono)
             boton = ctk.CTkButton(
                 barra,
-                text=texto,
+                text="",
+                image=icono,
                 command=lambda t=tipo: self._elegir_tipo_dibujo(t),
-                width=60,
+                width=34,
                 **self._estilo_btn(),
             )
             boton.pack(side="left", padx=(6, 0), pady=7)
+            self._ayudas_dibujo.append(_Tooltip(boton, texto))
             self._botones_dibujo[tipo] = boton
 
         ctk.CTkFrame(barra, width=1, fg_color=tema.LINEA).pack(side="left", fill="y", padx=10, pady=8)
+        self._marco_colores_trazo = ctk.CTkFrame(barra, fg_color="transparent")
+        self._marco_colores_trazo.pack(side="left", fill="y")
         self._botones_color_trazo = {}
         for nombre, rgb in COLORES_TRAZO.items():
             boton = ctk.CTkButton(
-                barra,
+                self._marco_colores_trazo,
                 text="",
                 command=lambda c=nombre: self._elegir_color_trazo(c),
                 width=22,
@@ -947,7 +1008,10 @@ class VistaDocumento(ctk.CTkFrame):
             boton.pack(side="left", padx=2, pady=11)
             self._botones_color_trazo[nombre] = boton
 
-        ctk.CTkLabel(barra, text="Grosor", text_color=tema.TEXTO_SUAVE, font=ctk.CTkFont(size=13)).pack(
+        self._etiqueta_grosor = ctk.CTkLabel(
+            barra, text="Grosor", text_color=tema.TEXTO_SUAVE, font=ctk.CTkFont(size=13)
+        )
+        self._etiqueta_grosor.pack(
             side="left", padx=(8, 6)
         )
         self._menu_grosor = ctk.CTkOptionMenu(
@@ -969,14 +1033,20 @@ class VistaDocumento(ctk.CTkFrame):
 
     def _actualizar_barra_dibujo(self) -> None:
         color, grosor = self._ajustes_dibujo[self._tipo_dibujo]
+        es_goma = self._tipo_dibujo == "borrador"
         for tipo, boton in self._botones_dibujo.items():
             elegido = tipo == self._tipo_dibujo
             boton.configure(
                 fg_color=tema.ACENTO_SUAVE if elegido else tema.BOTON,
                 border_color=tema.ACENTO if elegido else tema.BOTON_BORDE,
             )
+        if es_goma:
+            self._marco_colores_trazo.pack_forget()
+        elif not self._marco_colores_trazo.winfo_ismapped():
+            self._marco_colores_trazo.pack(side="left", fill="y", before=self._etiqueta_grosor)
         for nombre, boton in self._botones_color_trazo.items():
             boton.configure(border_width=3 if nombre == color else 0)
+        self._etiqueta_grosor.configure(text="Tamaño" if es_goma else "Grosor")
         self._menu_grosor.set(grosor)
 
     def _elegir_tipo_dibujo(self, tipo) -> None:
@@ -1004,6 +1074,24 @@ class VistaDocumento(ctk.CTkFrame):
             self._error(error)
             return
         self._refrescar_pagina(indice)
+
+    def _buscar_dibujos(self, indice, x, y, radio):
+        try:
+            return self.documento.dibujos_en(indice, x, y, radio)
+        except ErrorPDF:
+            return []
+
+    def _borrar_dibujos(self, pares) -> None:
+        """Borra todos los dibujos tocados por un gesto y refresca las páginas afectadas."""
+        indices = {indice for indice, _xref in pares}
+        try:
+            self.documento.borrar_dibujos(pares)
+        except ErrorPDF as error:
+            self._error(error)
+            return
+        for indice in indices:
+            self._refrescar_pagina(indice)
+        self.actualizar_historial()
 
     # ---------------------------------------------------------- selección
 

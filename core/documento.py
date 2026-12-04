@@ -240,6 +240,28 @@ class DocumentoPDF:
         except Exception as error:
             raise ErrorPDF("No se pudo buscar el objeto en la página.") from error
 
+    def dibujos_en(self, indice: int, x: float, y: float, radio: float = 0.0):
+        """Dibujos de TmPDF tocados por el radio indicado, en puntos visibles."""
+        pagina = self._pagina(indice)
+        try:
+            return objetos.dibujos_en(pagina, x, y, radio)
+        except Exception as error:
+            raise ErrorPDF("No se pudieron buscar dibujos en la página.") from error
+
+    def borrar_dibujos(self, dibujos) -> None:
+        """Borra varios dibujos (pares índice/xref) como una sola acción deshacible."""
+        unicos = list(dict.fromkeys(dibujos))
+        if not unicos:
+            return
+        antes = self._instantanea()
+        try:
+            for indice, xref in unicos:
+                objetos.borrar_objeto(self._doc[indice], xref)
+        except Exception as error:
+            self._restaurar_tras_error(antes)
+            raise ErrorPDF("No se pudieron borrar los dibujos.") from error
+        self._registrar_cambio(antes)
+
     def leer_texto_objeto(self, indice: int, objeto):
         """(texto, estilo) de un objeto de texto."""
         pagina = self._pagina(indice)

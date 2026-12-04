@@ -116,6 +116,23 @@ def objeto_en(pagina, x, y):
     return mejor
 
 
+def dibujos_en(pagina, x, y, radio=0.0):
+    """Dibujos de TmPDF que toca un círculo centrado en (x, y), en puntos visibles."""
+    encontrados = []
+    for anotacion in pagina.annots():
+        tipo = dibujo.tipo_de(anotacion)
+        if tipo is None:
+            continue
+        objeto = _a_objeto(pagina, anotacion)
+        x0, y0, x1, y1 = objeto.rect
+        if x < x0 - radio or x > x1 + radio or y < y0 - radio or y > y1 + radio:
+            continue
+        margen = radio + objeto.grosor / 2 + TOLERANCIA
+        if dibujo.distancia((x, y), objeto.contorno) <= margen:
+            encontrados.append(objeto)
+    return encontrados
+
+
 def leer_texto(pagina, xref):
     """(texto, estilo) del objeto de texto."""
     return _leer(pagina, _buscar_texto(pagina, xref))

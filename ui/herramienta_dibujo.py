@@ -14,7 +14,10 @@ def _hex(rgb) -> str:
 
 
 class HerramientaDibujo:
-    def __init__(self, canvas, ubicar, origen, tamano, obtener_escala, obtener_estilo, al_dibujar) -> None:
+    def __init__(
+        self, canvas, ubicar, origen, tamano, obtener_escala, obtener_estilo,
+        al_dibujar, buscar_dibujos, al_borrar_dibujos,
+    ) -> None:
         """
         canvas:         el Canvas donde se ven las páginas.
         ubicar:         (x, y, indice=None) -> (indice, x_local, y_local) o None.
@@ -23,6 +26,8 @@ class HerramientaDibujo:
         obtener_escala: () -> píxeles por punto con el zoom actual.
         obtener_estilo: () -> EstiloTrazo del tipo elegido.
         al_dibujar:     (indice, tipo, puntos_en_pt, estilo) que coloca el dibujo en el PDF.
+        buscar_dibujos: (indice, x_pt, y_pt, radio_pt) -> dibujos tocados por la goma.
+        al_borrar_dibujos: ([(indice, xref)]) borra en una sola acción deshacible.
         """
         self.canvas = canvas
         self._ubicar = ubicar
@@ -31,6 +36,8 @@ class HerramientaDibujo:
         self._escala = obtener_escala
         self._obtener_estilo = obtener_estilo
         self._al_dibujar = al_dibujar
+        self._buscar_dibujos = buscar_dibujos
+        self._al_borrar_dibujos = al_borrar_dibujos
 
         self.activa = False
         self.tipo = "lapiz"
@@ -38,6 +45,9 @@ class HerramientaDibujo:
         self._indice = None   # página donde empezó
         self._limites = None  # (x0, y0, x1, y1) de esa página en el canvas
         self._estilo = None
+        self._borrados = set()
+        self._previo_goma = None
+        self._centro_goma = None
 
         # add="+" para no quitarle sus eventos al visor ni a las otras herramientas
         canvas.bind("<ButtonPress-1>", self._al_presionar, add="+")
@@ -58,6 +68,9 @@ class HerramientaDibujo:
     def cancelar(self) -> None:
         """Descarta el trazo en curso."""
         self._puntos = []
+        self._borrados.clear()
+        self._previo_goma = None
+        self._centro_goma = None
         self.canvas.delete("borrador")
 
     # ------------------------------------------------------------ mouse
@@ -81,10 +94,32 @@ class HerramientaDibujo:
         ancho, alto = self._tamano(self._indice)
         self._limites = (x0, y0, x0 + ancho, y0 + alto)
         self._estilo = self._obtener_estilo()
+        if self.tipo == "borrador":
+            self._borrados = set()
+            self._previo_goma = (x, y)
+            self._centro_goma = (x, y)
+            self._recorrer_goma(x, y)
+            self._dibujar_goma()
+            return
         self._puntos = [(x, y)]
 
     def _al_arrastrar(self, evento) -> None:
-        if not self.activa or not self._puntos:
+        if not self.activa:
+            return
+        if self.tipo == "borrador" and self._previo_goma is not None:
+            x, y = self.canvas.canvasx(evento.x), self.canvas.canvasy(evento.y)
+            px, py = self._previo_goma
+            distancia = math.hypot(x - px, y - py)
+            paso = max(1.0, min(self._estilo.grosor * self._escala() / 4, 6.0))
+            cantidad = max(1, math.ceil(distancia / paso))
+            for i in range(1, cantidad + 1):
+                t = i / cantidad
+                self._recorrer_goma(px + (x - px) * t, py + (y - py) * t)
+            self._previo_goma = (x, y)
+            self._centro_goma = (x, y)
+            self._dibujar_goma()
+            return
+        if not self._puntos:
             return
         x, y = self._punto(evento)
         if self.tipo in ("lapiz", "marcador"):
@@ -127,7 +162,34 @@ class HerramientaDibujo:
             tags="borrador", **extra,
         )
 
+    def _recorrer_goma(self, x, y) -> None:
+        ubicacion = self._ubicar(x, y)
+        if ubicacion is None:
+            return
+        indice, x_local, y_local = ubicacion
+        escala = self._escala()
+        radio = max(1.5 / escala, self._estilo.grosor / 2)
+        objetos = self._buscar_dibujos(indice, x_local / escala, y_local / escala, radio)
+        self._borrados.update((indice, objeto.xref) for objeto in objetos)
+
+    def _dibujar_goma(self) -> None:
+        self.canvas.delete("borrador")
+        if self._centro_goma is None:
+            return
+        x, y = self._centro_goma
+        radio = max(1.5, self._estilo.grosor * self._escala() / 2)
+        self.canvas.create_oval(
+            x - radio, y - radio, x + radio, y + radio,
+            outline="#475569", width=1, dash=(3, 2), tags="borrador",
+        )
+
     def _al_soltar(self, _evento) -> None:
+        if self.activa and self.tipo == "borrador" and self._previo_goma is not None:
+            borrados = list(self._borrados)
+            self.cancelar()
+            if borrados:
+                self._al_borrar_dibujos(borrados)
+            return
         if not self.activa or not self._puntos:
             return
         puntos, indice = self._puntos, self._indice
