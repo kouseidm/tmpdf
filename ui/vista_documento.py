@@ -4,6 +4,7 @@ Las páginas se dibujan solo cuando entran en pantalla, así que un PDF de
 cientos de páginas abre rápido y no consume mucha memoria.
 """
 import bisect
+import os
 import tkinter as tk
 from collections import OrderedDict
 
@@ -22,6 +23,7 @@ from ui.herramienta_insertar import HerramientaInsertar
 from ui.herramienta_marcado import HerramientaMarcado
 from ui.herramienta_seleccion import HerramientaSeleccion
 from ui.herramienta_texto import HerramientaTexto
+from ui.seleccion_paginas import SeleccionPaginas
 
 PX_POR_PUNTO = 96 / 72  # 100 % = tamaño en pantalla a 96 ppp (como otros visores)
 ZOOM_MIN, ZOOM_MAX = 0.25, 4.0
@@ -148,6 +150,7 @@ class _ColumnaPaginas(tk.Canvas):
         self._barra_v = None
 
         self.actual = 0
+        self.seleccion = set()  # páginas elegidas (solo se usa en las miniaturas)
         self.al_mover = None
         self.al_clic_pagina = None
         self.al_redimensionar = None
@@ -267,6 +270,42 @@ class _ColumnaPaginas(tk.Canvas):
             return None
         return i, x - x0, y - y0
 
+    def total(self) -> int:
+        return len(self._tams)
+
+    def indice_en(self, y):
+        """La página que está a la altura `y` del canvas (None si no hay ninguna)."""
+        if not self._tams:
+            return None
+        i = self.pagina_en(y)
+        if self._ys[i] - self._sep / 2 <= y <= self._ys[i] + self._slot(i) + self._sep / 2:
+            return i
+        return None
+
+    def hueco_en(self, y) -> int:
+        """Entre qué páginas cae `y`: 0 = antes de la primera, total = después de la última."""
+        return sum(1 for i in range(len(self._tams)) if y > self._ys[i] + self._slot(i) / 2)
+
+    def mostrar_hueco(self, hueco) -> None:
+        """Línea que indica dónde quedarán las páginas arrastradas (None la quita)."""
+        self.delete("hueco")
+        if hueco is None or not self._tams:
+            return
+        if hueco < len(self._tams):
+            y = self._ys[hueco] - self._sep / 2
+        else:
+            y = self._ys[-1] + self._slot(len(self._tams) - 1) + self._sep / 2
+        self.create_line(8, y, self.winfo_width() - 8, y, fill=tema.ACENTO, width=3, tags="hueco")
+
+    def seleccionar(self, indices) -> None:
+        nueva = set(indices)
+        cambiadas = nueva ^ self.seleccion
+        self.seleccion = nueva
+        for i in cambiadas:
+            if i in self._items:
+                self._quitar(i)
+        self._dibujar()
+
     def refrescar_todo(self) -> None:
         """Vuelve a dibujar todas las páginas (por ejemplo después de deshacer o rehacer)."""
         for i in list(self._items):
@@ -325,6 +364,13 @@ class _ColumnaPaginas(tk.Canvas):
                     font=("Segoe UI", 9),
                 )
             )
+        if i in self.seleccion:  # fondo de color detrás de la miniatura elegida
+            fondo = self.create_rectangle(
+                x0 - 7, y - 5, x0 + ancho + 7, y + alto + ETIQUETA,
+                fill=tema.ACENTO_SUAVE, outline=tema.ACENTO,
+            )
+            self.tag_lower(fondo)
+            ids.append(fondo)
         self._items[i] = (foto, ids)
 
     def _quitar(self, i) -> None:
@@ -479,9 +525,10 @@ class VistaDocumento(ctk.CTkFrame):
         self._etiqueta_zoom.pack(side="right")
         self._boton(barra, "−", lambda: self._paso_zoom(-1), 32).pack(side="right", padx=3)
 
-        ctk.CTkLabel(
+        self._etiqueta_total = ctk.CTkLabel(
             barra, text=f"/ {self._total}", text_color=tema.TEXTO_SUAVE, font=ctk.CTkFont(size=13)
-        ).pack(side="right", padx=(2, 16))
+        )
+        self._etiqueta_total.pack(side="right", padx=(2, 16))
         self._entrada_pagina = ctk.CTkEntry(
             barra,
             width=48,
@@ -547,7 +594,14 @@ class VistaDocumento(ctk.CTkFrame):
         barra_mini = ctk.CTkScrollbar(panel_mini, width=12)
         barra_mini.grid(row=0, column=1, sticky="ns", pady=4, padx=(0, 2))
         self.miniaturas.conectar_barras(barra_mini)
-        self.miniaturas.al_clic_pagina = self.ir_a_pagina
+        self.seleccion_paginas = SeleccionPaginas(
+            self.miniaturas,
+            self.ir_a_pagina,
+            self._rotar_paginas,
+            self._eliminar_paginas,
+            self._mover_paginas,
+            self._extraer_paginas,
+        )
 
         # Página(s)
         panel_pag = ctk.CTkFrame(cuerpo, corner_radius=8, fg_color=tema.FONDO_VISOR)
@@ -1189,11 +1243,110 @@ class VistaDocumento(ctk.CTkFrame):
     def _error(self, error) -> None:
         """Muestra el error. Si un cambio falló, el PDF se restauró: se vuelven a dibujar las páginas."""
         messagebox.showerror("TMPDF", str(error), parent=self.winfo_toplevel())
-        self._redibujar_todo()
+        self._recargar_paginas()
 
     def _redibujar_todo(self) -> None:
         self.paginas.refrescar_todo()
         self.miniaturas.refrescar_todo()
+
+    # ------------------------------------------------------------ páginas
+
+    def _recargar_paginas(self, elegidas=()) -> None:
+        """Vuelve a leer cuántas páginas hay y su tamaño, y redibuja las dos columnas."""
+        arriba = self.paginas.ancla()[0]
+        mini_y = self.miniaturas.yview()[0]
+
+        self._total = self.documento.total_paginas
+        self._tam_pts = [self.documento.tamano_pagina(i) for i in range(self._total)]
+        self._etiqueta_total.configure(text=f"/ {self._total}")
+
+        self.miniaturas.seleccion = {i for i in elegidas if i < self._total}
+        self.miniaturas.actual = min(self.miniaturas.actual, self._total - 1)
+        self.miniaturas.definir_tamanos(self._tams_miniaturas())
+        self.miniaturas.yview_moveto(mini_y)
+        self.miniaturas.terminar_cambio()
+
+        self.paginas.definir_tamanos(self._tams_principal())
+        self.paginas.mover_a_y(self.paginas.y_pagina(min(arriba, self._total - 1)) - MARGEN)
+        self.paginas.terminar_cambio()
+        if self._ajuste:
+            self._ajustar_ancho()
+        self._actualizar_indicadores()
+
+    def _antes_de_cambiar_paginas(self) -> None:
+        self.confirmar_texto_pendiente()
+        self.dibujo.cancelar()
+        self.insertar.cancelar()
+        self.seleccion.deseleccionar()
+
+    def rotar_seleccion(self) -> None:
+        """Botón Rotar de la barra lateral: las páginas elegidas, o la que se está viendo."""
+        indices = self.seleccion_paginas.seleccionadas() or [self.paginas.pagina_actual()]
+        self._rotar_paginas(indices, 90)
+
+    def _rotar_paginas(self, indices, grados) -> None:
+        self._antes_de_cambiar_paginas()
+        try:
+            self.documento.rotar_paginas(indices, grados)
+        except ErrorPDF as error:
+            self._error(error)
+            return
+        self._recargar_paginas(indices)
+
+    def _eliminar_paginas(self, indices) -> None:
+        self._antes_de_cambiar_paginas()
+        if len(indices) >= self._total:
+            messagebox.showinfo(
+                "TMPDF", "No puedes eliminar todas las páginas.", parent=self.winfo_toplevel()
+            )
+            return
+        cuantas = "esta página" if len(indices) == 1 else f"estas {len(indices)} páginas"
+        if not messagebox.askyesno(
+            "TMPDF",
+            f"¿Eliminar {cuantas}?\nPuedes recuperarlas con Deshacer.",
+            parent=self.winfo_toplevel(),
+        ):
+            return
+        try:
+            self.documento.eliminar_paginas(indices)
+        except ErrorPDF as error:
+            self._error(error)
+            return
+        self._recargar_paginas()
+
+    def _mover_paginas(self, indices, hueco) -> None:
+        self._antes_de_cambiar_paginas()
+        try:
+            nuevas = self.documento.mover_paginas(indices, hueco)
+        except ErrorPDF as error:
+            self._error(error)
+            return
+        if nuevas:
+            self._recargar_paginas(nuevas)
+
+    def _extraer_paginas(self, indices) -> None:
+        self.confirmar_texto_pendiente()
+        base = os.path.splitext(self.documento.nombre)[0]
+        ruta = filedialog.asksaveasfilename(
+            parent=self.winfo_toplevel(),
+            title="Extraer páginas",
+            defaultextension=".pdf",
+            initialdir=os.path.dirname(self.documento.ruta),
+            initialfile=f"{base}_extraido.pdf",
+            filetypes=[("Archivos PDF", "*.pdf")],
+        )
+        if not ruta:
+            return
+        try:
+            self.documento.extraer_paginas(indices, ruta)
+        except ErrorPDF as error:
+            messagebox.showerror("TMPDF", str(error), parent=self.winfo_toplevel())
+            return
+        messagebox.showinfo(
+            "TMPDF",
+            f"Se guardaron {len(indices)} página(s) en:\n{ruta}",
+            parent=self.winfo_toplevel(),
+        )
 
     # ------------------------------------------------------ deshacer y rehacer
 
@@ -1211,7 +1364,7 @@ class VistaDocumento(ctk.CTkFrame):
             self._error(error)
             return
         self.seleccion.deseleccionar()  # el objeto seleccionado puede haber desaparecido
-        self._redibujar_todo()
+        self._recargar_paginas()  # deshacer puede cambiar cuántas páginas hay y su orden
         self.actualizar_historial()
 
     def actualizar_historial(self) -> None:

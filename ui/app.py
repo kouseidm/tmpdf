@@ -77,7 +77,7 @@ class App(ctk.CTk):
             "abrir": self.abrir_pdf,
             "unir": lambda: self._proximamente("Unir"),
             "dividir": lambda: self._proximamente("Dividir"),
-            "rotar": lambda: self._proximamente("Rotar"),
+            "rotar": self.rotar,
             "guardar": self.guardar,
             "guardar_como": self.guardar_como,
         }
@@ -212,6 +212,10 @@ class App(ctk.CTk):
             self.vista.actualizar_nombre(self.documento.nombre)
         self._actualizar_titulo()
         return True
+
+    def rotar(self) -> None:
+        if self.vista is not None:
+            self.vista.rotar_seleccion()
 
     def deshacer(self) -> None:
         if self.vista is not None:

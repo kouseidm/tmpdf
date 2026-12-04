@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover
 
 from PIL import Image
 
-from core import anotaciones, dibujo, imagenes, objetos
+from core import anotaciones, dibujo, imagenes, objetos, paginas
 from core import texto as modulo_texto
 
 MAX_PASOS = 50                      # cuántos cambios se pueden deshacer como máximo
@@ -373,6 +373,44 @@ class DocumentoPDF:
             raise ErrorPDF("No se pudo borrar el objeto.") from error
         self._registrar_cambio(antes)
 
+    # ------------------------------------------------------------ páginas
+
+    def rotar_paginas(self, indices, grados: int) -> None:
+        self._cambiar_paginas(lambda: paginas.rotar(self._doc, indices, grados), "rotar las páginas")
+
+    def eliminar_paginas(self, indices) -> None:
+        self._cambiar_paginas(lambda: paginas.eliminar(self._doc, indices), "eliminar las páginas")
+
+    def mover_paginas(self, indices, hueco: int):
+        """Mueve las páginas al hueco indicado. Devuelve sus nuevas posiciones ([] si nada cambió)."""
+        orden = paginas.orden_al_mover(self.total_paginas, indices, hueco)
+        if orden == list(range(self.total_paginas)):
+            return []
+        self._cambiar_paginas(lambda: paginas.reordenar(self._doc, orden), "reordenar las páginas")
+        movidas = set(indices)
+        return [nueva for nueva, vieja in enumerate(orden) if vieja in movidas]
+
+    def _cambiar_paginas(self, accion, que: str) -> None:
+        antes = self._instantanea()
+        try:
+            accion()
+            self._tamanos = self._leer_tamanos(self._doc)
+        except Exception as error:
+            self._restaurar_tras_error(antes)
+            raise ErrorPDF(f"No se pudo {que}.") from error
+        self._registrar_cambio(antes)
+
+    def extraer_paginas(self, indices, destino: str) -> None:
+        """Guarda esas páginas en un PDF nuevo. El documento abierto no cambia."""
+        destino = os.path.abspath(destino)
+        if os.path.normcase(destino) == os.path.normcase(self.ruta):
+            raise ErrorPDF("Elige otro nombre: no se puede reemplazar el PDF que está abierto.")
+        try:
+            datos = paginas.extraer(self._abierto().tobytes(), indices)
+        except Exception as error:
+            raise ErrorPDF("No se pudieron extraer las páginas.") from error
+        self._escribir_seguro(datos, destino)
+
     # ------------------------------------------------------------ guardado
 
     def guardar(self) -> None:
@@ -398,6 +436,15 @@ class DocumentoPDF:
         except Exception as error:
             raise ErrorPDF("No se pudo generar el PDF para guardarlo.") from error
 
+        self._escribir_seguro(datos, destino)
+
+        self.ruta = destino
+        self.nombre = os.path.basename(destino)
+        self._guardado = len(self._pila_deshacer)  # este es el estado guardado
+        self._actualizar_modificado()
+
+    def _escribir_seguro(self, datos: bytes, destino: str) -> None:
+        """Escribe un temporal completo y solo después reemplaza a `destino`."""
         temporal = None
         try:
             descriptor, temporal = tempfile.mkstemp(
@@ -420,11 +467,6 @@ class DocumentoPDF:
                     os.remove(temporal)
                 except OSError:
                     pass
-
-        self.ruta = destino
-        self.nombre = os.path.basename(destino)
-        self._guardado = len(self._pila_deshacer)  # este es el estado guardado
-        self._actualizar_modificado()
 
     @staticmethod
     def _reemplazar(origen: str, destino: str) -> None:

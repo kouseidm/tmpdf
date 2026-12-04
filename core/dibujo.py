@@ -109,7 +109,12 @@ def _puntos_reales(anotacion, tipo):
 
 def contorno(pagina, anotacion, tipo):
     """Líneas que forman el dibujo, en la página como se ve (sirve para atinar con el clic)."""
-    puntos = [fitz.Point(p) * pagina.rotation_matrix for p in _puntos_reales(anotacion, tipo)]
+    reales = _puntos_reales(anotacion, tipo)
+    if tipo == "triangulo":  # los vértices se calculan antes de rotar, igual que al dibujarlo
+        (x0, y0), (x1, y1) = reales
+        cima = ((x0 + x1) / 2, y0)
+        reales = [cima, (x1, y1), (x0, y1), cima]
+    puntos = [fitz.Point(p) * pagina.rotation_matrix for p in reales]
     if tipo == "rectangulo":
         a, b = puntos
         puntos = [a, fitz.Point(b.x, a.y), b, fitz.Point(a.x, b.y), a]
@@ -120,14 +125,6 @@ def contorno(pagina, anotacion, tipo):
         puntos = [
             fitz.Point(cx + rx * math.cos(angulo), cy + ry * math.sin(angulo))
             for angulo in (i * 2 * math.pi / 32 for i in range(33))
-        ]
-    elif tipo == "triangulo":
-        a, b = puntos
-        puntos = [
-            fitz.Point((a.x + b.x) / 2, a.y),
-            fitz.Point(b.x, b.y),
-            fitz.Point(a.x, b.y),
-            fitz.Point((a.x + b.x) / 2, a.y),
         ]
     return tuple((p.x, p.y) for p in puntos)
 
