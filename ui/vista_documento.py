@@ -9,14 +9,16 @@ from collections import OrderedDict
 
 import customtkinter as ctk
 from PIL import Image, ImageTk
-from tkinter import colorchooser, messagebox
+from tkinter import colorchooser, filedialog, messagebox
 
 from core.anotaciones import COLOR_POR_DEFECTO, COLORES
 from core.dibujo import COLORES_TRAZO, EstiloTrazo
 from core.documento import ErrorPDF
+from core.imagenes import cargar_imagen
 from core.texto import COLORES_TEXTO, FAMILIAS, EstiloTexto
 from ui import graficos, tema
 from ui.herramienta_dibujo import HerramientaDibujo
+from ui.herramienta_insertar import HerramientaInsertar
 from ui.herramienta_marcado import HerramientaMarcado
 from ui.herramienta_seleccion import HerramientaSeleccion
 from ui.herramienta_texto import HerramientaTexto
@@ -37,6 +39,7 @@ HERRAMIENTAS = (
     ("tachar", "Tachar"),
     ("texto", "Texto"),
     ("dibujo", "Dibujar"),
+    ("imagen", "Insertar imagen"),
 )
 TIPOS_DIBUJO = (
     ("lapiz", "Lápiz"),
@@ -596,6 +599,15 @@ class VistaDocumento(ctk.CTkFrame):
             self._buscar_dibujos,
             self._borrar_dibujos,
         )
+        self.insertar = HerramientaInsertar(
+            self.paginas,
+            self.paginas.ubicar,
+            self.paginas.origen,
+            self.paginas.tamano,
+            lambda: self.zoom * PX_POR_PUNTO,
+            self._colocar,
+        )
+        self._imagen_elegida = None
         self.seleccion = HerramientaSeleccion(
             self.paginas,
             self.paginas.ubicar,
@@ -606,6 +618,9 @@ class VistaDocumento(ctk.CTkFrame):
             self._borrar_objeto,
             self._editar_objeto,
             self._al_cambiar_seleccion,
+            self._redimensionar_objeto,
+            self._rotar_imagen,
+            self.paginas.tamano,
         )
 
     def _enlazar_teclas(self) -> None:
@@ -650,19 +665,20 @@ class VistaDocumento(ctk.CTkFrame):
 
         self._botones_herramienta = {}
         self._iconos_herramienta = []  # hay que guardarlos o Tk los borra
+        self._ayudas_herramienta = []
         for tipo, texto in HERRAMIENTAS:
             icono = graficos.crear_icono(tipo, 18, graficos.COLOR_ICONO)
             self._iconos_herramienta.append(icono)
             boton = ctk.CTkButton(
                 barra,
-                text=texto,
+                text="",  # solo icono: con texto no entran en la ventana pequeña
                 image=icono,
-                compound="left",
                 command=lambda t=tipo: self._elegir_herramienta(t),
-                width=108 if tipo == "seleccion" else 90,
+                width=34,
                 **self._estilo_btn(),
             )
             boton.pack(side="left", padx=(8, 0), pady=7)
+            self._ayudas_herramienta.append(_Tooltip(boton, texto))
             self._botones_herramienta[tipo] = boton
 
         # Colores del marcado de texto (se esconden cuando la herramienta es "Texto")
@@ -786,6 +802,8 @@ class VistaDocumento(ctk.CTkFrame):
             return "texto"
         if self.dibujo.activa:
             return "dibujo"
+        if self.insertar.activa:
+            return "imagen"
         return self.marcado.tipo if self.marcado.activa else None
 
     def _seleccion_es_texto(self) -> bool:
@@ -808,7 +826,7 @@ class VistaDocumento(ctk.CTkFrame):
         # seleccionar, empujaría el visor hacia abajo y el segundo clic de un doble clic
         # caería fuera del texto.
         con_barra_texto = activa in ("texto", "seleccion")
-        con_colores = activa not in ("texto", "seleccion", "dibujo")
+        con_colores = activa not in ("texto", "seleccion", "dibujo", "imagen")
         if activa == "dibujo":
             self._barra_dibujo.grid()
             self._actualizar_barra_dibujo()
@@ -848,6 +866,8 @@ class VistaDocumento(ctk.CTkFrame):
         if self._herramienta_activa() == tipo:
             self._desactivar_herramienta()  # segundo clic en el mismo botón: apagar
             return
+        if tipo == "imagen" and not self._pedir_imagen():
+            return  # canceló o la imagen no sirve: todo sigue como estaba
         self._apagar_herramientas()
         if tipo == "seleccion":
             self.seleccion.activar()
@@ -855,6 +875,8 @@ class VistaDocumento(ctk.CTkFrame):
             self.texto.activar()
         elif tipo == "dibujo":
             self.dibujo.activar()
+        elif tipo == "imagen":
+            self.insertar.activar()
         else:
             self.marcado.activar(tipo)
             self.marcado.color = COLOR_POR_DEFECTO[tipo]
@@ -865,6 +887,7 @@ class VistaDocumento(ctk.CTkFrame):
         self.texto.desactivar()
         self.marcado.desactivar()
         self.dibujo.desactivar()
+        self.insertar.desactivar()
         self.seleccion.desactivar()
 
     def _desactivar_herramienta(self) -> None:
@@ -965,10 +988,10 @@ class VistaDocumento(ctk.CTkFrame):
         self._barra_dibujo = barra
 
         self._tipo_dibujo = "lapiz"
-        # Cada tipo recuerda su color y grosor (el marcador empieza amarillo y grueso).
-        self._ajustes_dibujo = {t: ["rojo", "2"] for t, _ in TIPOS_DIBUJO}
-        self._ajustes_dibujo["marcador"] = ["amarillo", "12"]
-        self._ajustes_dibujo["borrador"] = ["rojo", "12"]
+        # Cada tipo recuerda su color RGB y grosor (el marcador empieza amarillo y grueso).
+        self._ajustes_dibujo = {t: [COLORES_TRAZO["rojo"], "2"] for t, _ in TIPOS_DIBUJO}
+        self._ajustes_dibujo["marcador"] = [COLORES_TRAZO["amarillo"], "12"]
+        self._ajustes_dibujo["borrador"] = [COLORES_TRAZO["rojo"], "12"]
 
         self._botones_dibujo = {}
         self._iconos_dibujo = []
@@ -996,7 +1019,7 @@ class VistaDocumento(ctk.CTkFrame):
             boton = ctk.CTkButton(
                 self._marco_colores_trazo,
                 text="",
-                command=lambda c=nombre: self._elegir_color_trazo(c),
+                command=lambda c=rgb: self._elegir_color_trazo(c),
                 width=22,
                 height=22,
                 corner_radius=11,
@@ -1007,6 +1030,15 @@ class VistaDocumento(ctk.CTkFrame):
             )
             boton.pack(side="left", padx=2, pady=11)
             self._botones_color_trazo[nombre] = boton
+
+        self._boton_otro_color_trazo = ctk.CTkButton(
+            barra,
+            text="Otro…",
+            command=self._otro_color_trazo,
+            width=56,
+            **self._estilo_btn(),
+        )
+        self._boton_otro_color_trazo.pack(side="left", padx=(6, 0), pady=7)
 
         self._etiqueta_grosor = ctk.CTkLabel(
             barra, text="Grosor", text_color=tema.TEXTO_SUAVE, font=ctk.CTkFont(size=13)
@@ -1042,10 +1074,26 @@ class VistaDocumento(ctk.CTkFrame):
             )
         if es_goma:
             self._marco_colores_trazo.pack_forget()
+            self._boton_otro_color_trazo.pack_forget()
         elif not self._marco_colores_trazo.winfo_ismapped():
             self._marco_colores_trazo.pack(side="left", fill="y", before=self._etiqueta_grosor)
+            self._boton_otro_color_trazo.pack(
+                side="left", padx=(6, 0), pady=7, before=self._etiqueta_grosor
+            )
+        elif not self._boton_otro_color_trazo.winfo_ismapped():
+            self._boton_otro_color_trazo.pack(
+                side="left", padx=(6, 0), pady=7, before=self._etiqueta_grosor
+            )
         for nombre, boton in self._botones_color_trazo.items():
-            boton.configure(border_width=3 if nombre == color else 0)
+            seleccionado = self._hex(COLORES_TRAZO[nombre]) == self._hex(color)
+            boton.configure(border_width=3 if seleccionado else 0)
+        es_color_de_paleta = any(
+            self._hex(rgb) == self._hex(color) for rgb in COLORES_TRAZO.values()
+        )
+        self._boton_otro_color_trazo.configure(
+            border_color=tema.ACENTO if not es_color_de_paleta else tema.BOTON_BORDE,
+            border_width=2 if not es_color_de_paleta else 1,
+        )
         self._etiqueta_grosor.configure(text="Tamaño" if es_goma else "Grosor")
         self._menu_grosor.set(grosor)
 
@@ -1054,9 +1102,20 @@ class VistaDocumento(ctk.CTkFrame):
         self._actualizar_barra_dibujo()
         self.paginas.focus_set()
 
-    def _elegir_color_trazo(self, nombre) -> None:
-        self._ajustes_dibujo[self._tipo_dibujo][0] = nombre
+    def _elegir_color_trazo(self, rgb) -> None:
+        self._ajustes_dibujo[self._tipo_dibujo][0] = tuple(rgb)
         self._actualizar_barra_dibujo()
+
+    def _otro_color_trazo(self) -> None:
+        color = self._ajustes_dibujo[self._tipo_dibujo][0]
+        _rgb, hexa = colorchooser.askcolor(
+            color=self._hex(color),
+            parent=self.winfo_toplevel(),
+            title="Color del dibujo",
+        )
+        if hexa:
+            rgb = tuple(int(hexa[i:i + 2], 16) / 255 for i in (1, 3, 5))
+            self._elegir_color_trazo(rgb)
 
     def _elegir_grosor(self, valor) -> None:
         self._ajustes_dibujo[self._tipo_dibujo][1] = valor
@@ -1064,7 +1123,7 @@ class VistaDocumento(ctk.CTkFrame):
 
     def _estilo_trazo(self) -> EstiloTrazo:
         color, grosor = self._ajustes_dibujo[self._tipo_dibujo]
-        return EstiloTrazo(color=COLORES_TRAZO[color], grosor=float(grosor))
+        return EstiloTrazo(color=color, grosor=float(grosor))
 
     def _dibujar(self, indice, tipo, puntos, estilo) -> None:
         """Coloca el dibujo en el documento y vuelve a dibujar la página y su miniatura."""
@@ -1092,6 +1151,38 @@ class VistaDocumento(ctk.CTkFrame):
         for indice in indices:
             self._refrescar_pagina(indice)
         self.actualizar_historial()
+
+    # ---------------------------------------------------------- imagen
+
+    def _pedir_imagen(self) -> bool:
+        """Abre el cuadro para elegir una imagen. True si quedó lista para colocar."""
+        ruta = filedialog.askopenfilename(
+            parent=self.winfo_toplevel(),
+            title="Elegir imagen",
+            filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.bmp")],
+        )
+        if not ruta:
+            return False
+        try:
+            self._imagen_elegida = cargar_imagen(ruta)
+        except Exception:
+            messagebox.showerror(
+                "TMPDF", "No se pudo abrir esa imagen.", parent=self.winfo_toplevel()
+            )
+            return False
+        return True
+
+    def _colocar(self, indice, rect) -> None:
+        """Pone la imagen donde marcó el usuario."""
+        try:
+            objeto = self.documento.insertar_imagen(indice, self._imagen_elegida, rect)
+        except ErrorPDF as error:
+            self._error(error)
+            return
+        self._refrescar_pagina(indice)
+        if objeto is not None:  # la imagen queda seleccionada, lista para moverla
+            self._elegir_herramienta("seleccion")
+            self.seleccion.seleccionar(indice, objeto)
 
     # ---------------------------------------------------------- selección
 
@@ -1150,6 +1241,24 @@ class VistaDocumento(ctk.CTkFrame):
     def _mover_objeto(self, indice, objeto, dx, dy):
         try:
             nuevo = self.documento.mover_objeto(indice, objeto, dx, dy)
+        except ErrorPDF as error:
+            self._error(error)
+            return None
+        self._refrescar_pagina(indice)
+        return nuevo
+
+    def _redimensionar_objeto(self, indice, objeto, rect):
+        try:
+            nuevo = self.documento.redimensionar_objeto(indice, objeto, rect)
+        except ErrorPDF as error:
+            self._error(error)
+            return None
+        self._refrescar_pagina(indice)
+        return nuevo
+
+    def _rotar_imagen(self, indice, objeto):
+        try:
+            nuevo = self.documento.rotar_imagen(indice, objeto)
         except ErrorPDF as error:
             self._error(error)
             return None
@@ -1268,6 +1377,7 @@ class VistaDocumento(ctk.CTkFrame):
     def _aplicar_zoom(self, nuevo, ajuste=False) -> None:
         self.confirmar_texto_pendiente()  # la cajita de texto no sobrevive al cambio de zoom
         self.dibujo.cancelar()  # un trazo a medias quedaría mal ubicado
+        self.insertar.cancelar()
         nuevo = min(max(nuevo, ZOOM_MIN), ZOOM_MAX)
         self._ajuste = ajuste
         if self._listo and abs(nuevo - self.zoom) < 1e-4:

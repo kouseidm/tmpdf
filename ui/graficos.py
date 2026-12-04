@@ -218,7 +218,22 @@ def _flecha(p):
     p.flecha(19, 5, math.radians(-45), largo=6)
 
 
+def _imagen(p):
+    p.rectangulo(3, 4, 21, 20, 2)
+    p.circulo(8.5, 9.5, 1.8)
+    p.linea([(4, 19), (10, 13), (14, 17), (17, 14), (21, 18)])
+
+
+def _blanco(p):
+    # recuadro con una X: tapar una zona
+    p.rectangulo(3, 5, 21, 19, 1)
+    p.linea([(9, 9), (15, 15)])
+    p.linea([(15, 9), (9, 15)])
+
+
 _ICONOS = {
+    "imagen": _imagen,
+    "blanco": _blanco,
     "dibujo": _dibujo,
     "carpeta": _carpeta,
     "unir": _unir,

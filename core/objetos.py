@@ -6,6 +6,8 @@ de la página tal como se ve (con la rotación aplicada), en puntos.
 
 - Texto: se puede mover, editar y borrar.
 - Dibujos (lápiz, marcador y figuras): se pueden mover y borrar.
+- Imágenes y recuadros blancos: se pueden mover, cambiar de tamaño y borrar.
+- Imágenes: además se pueden rotar.
 - Resaltado, subrayado y tachado: van pegados al texto del PDF, así que solo
   se pueden seleccionar y borrar (moverlos no tendría sentido).
 """
@@ -16,7 +18,7 @@ try:
 except ImportError:  # pragma: no cover
     import fitz  # nombre clásico
 
-from core import dibujo, geometria
+from core import dibujo, geometria, imagenes
 from core import texto as modulo_texto
 
 # Tipo de anotación de PyMuPDF -> nombre que usa TmPDF
@@ -42,7 +44,11 @@ class ObjetoPDF:
 
     @property
     def movible(self) -> bool:
-        return self.tipo == "texto" or self.tipo in dibujo.TIPOS
+        return self.tipo in ("texto", "imagen", "blanco") or self.tipo in dibujo.TIPOS
+
+    @property
+    def redimensionable(self) -> bool:
+        return self.tipo in ("imagen", "blanco")
 
     @property
     def editable(self) -> bool:
@@ -53,7 +59,7 @@ class ObjetoPDF:
 
 def _a_objeto(pagina, anotacion):
     """Convierte una anotación en ObjetoPDF (None si no es de un tipo que manejamos)."""
-    tipo = TIPOS.get(anotacion.type[1])
+    tipo = imagenes.tipo_de(anotacion) or TIPOS.get(anotacion.type[1])
     trazo = dibujo.tipo_de(anotacion) if tipo is None else None
     if tipo is None and trazo is None:
         return None
@@ -109,7 +115,10 @@ def objeto_en(pagina, x, y):
             if objeto.contorno:  # en un dibujo hay que tocar la línea, no solo su recuadro
                 if dibujo.distancia((x, y), objeto.contorno) > objeto.grosor / 2 + TOLERANCIA * 2:
                     continue
-            prioridad = 2 if objeto.tipo == "texto" else 1 if objeto.contorno else 0
+            if objeto.tipo == "texto":
+                prioridad = 2
+            else:  # dibujos, imágenes y recuadros van por encima del marcado
+                prioridad = 1 if objeto.contorno or objeto.tipo in ("imagen", "blanco") else 0
             clave = (prioridad, orden)
             if mejor_clave is None or clave > mejor_clave:
                 mejor, mejor_clave = objeto, clave
@@ -188,6 +197,31 @@ def mover_dibujo(pagina, xref, dx, dy):
     # Se busca otra vez: la referencia anterior puede dejar de ser válida al crear otra anotación.
     pagina.delete_annot(_buscar(pagina, xref))
     return objeto
+
+
+def mover_imagen(pagina, xref, dx, dy):
+    """Mueve una imagen o un recuadro blanco y devuelve el objeto actualizado."""
+    anotacion = _buscar(pagina, xref)
+    imagenes.mover(pagina, anotacion, dx, dy)
+    return _a_objeto(pagina, _buscar(pagina, xref))
+
+
+def redimensionar(pagina, xref, rect):
+    """Cambia el tamaño de una imagen o recuadro blanco."""
+    imagenes.redimensionar(pagina, _buscar(pagina, xref), rect)
+    return _a_objeto(pagina, _buscar(pagina, xref))
+
+
+def rotar_imagen(pagina, xref):
+    """Gira una imagen 90° y devuelve el objeto nuevo."""
+    nueva = imagenes.rotar(pagina, _buscar(pagina, xref))
+    nuevo = nueva.xref
+    pagina.delete_annot(_buscar(pagina, xref))
+    return _a_objeto(pagina, _buscar(pagina, nuevo))
+
+
+def objeto_por_xref(pagina, xref):
+    return _a_objeto(pagina, _buscar(pagina, xref))
 
 
 def borrar_objeto(pagina, xref):

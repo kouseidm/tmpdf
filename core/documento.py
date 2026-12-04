@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover
 
 from PIL import Image
 
-from core import anotaciones, dibujo, objetos
+from core import anotaciones, dibujo, imagenes, objetos
 from core import texto as modulo_texto
 
 MAX_PASOS = 50                      # cuántos cambios se pueden deshacer como máximo
@@ -227,6 +227,54 @@ class DocumentoPDF:
             raise ErrorPDF("No se pudo dibujar en la página.") from error
         self._registrar_cambio(antes)
 
+    def insertar_imagen(self, indice: int, imagen, rect):
+        """Coloca una imagen (de `imagenes.cargar_imagen`). Devuelve el objeto creado."""
+        antes = self._instantanea()
+        try:
+            pagina = self._doc[indice]
+            xref = imagenes.insertar_imagen(pagina, imagen, rect).xref
+            objeto = objetos.objeto_por_xref(pagina, xref)
+        except Exception as error:
+            self._restaurar_tras_error(antes)
+            raise ErrorPDF("No se pudo insertar la imagen.") from error
+        self._registrar_cambio(antes)
+        return objeto
+
+    def tapar_area(self, indice: int, rect) -> None:
+        """Pone un recuadro blanco sobre `rect`."""
+        antes = self._instantanea()
+        try:
+            imagenes.tapar_area(self._doc[indice], rect)
+        except Exception as error:
+            self._restaurar_tras_error(antes)
+            raise ErrorPDF("No se pudo tapar esa zona.") from error
+        self._registrar_cambio(antes)
+
+    def redimensionar_objeto(self, indice: int, objeto, rect):
+        """Cambia el tamaño de una imagen o recuadro. Devuelve el objeto actualizado."""
+        return self._modificar(
+            lambda: objetos.redimensionar(self._doc[indice], objeto.xref, rect),
+            "No se pudo cambiar el tamaño.",
+        )
+
+    def rotar_imagen(self, indice: int, objeto):
+        """Gira una imagen 90° a la derecha. Devuelve el objeto nuevo."""
+        return self._modificar(
+            lambda: objetos.rotar_imagen(self._doc[indice], objeto.xref),
+            "No se pudo rotar la imagen.",
+        )
+
+    def _modificar(self, accion, mensaje):
+        """Ejecuta un cambio con su copia para deshacer; si falla, restaura el PDF."""
+        antes = self._instantanea()
+        try:
+            resultado = accion()
+        except Exception as error:
+            self._restaurar_tras_error(antes)
+            raise ErrorPDF(mensaje) from error
+        self._registrar_cambio(antes)
+        return resultado
+
     # ------------------------------------------------------------ objetos
 
     def _pagina(self, indice: int):
@@ -273,7 +321,16 @@ class DocumentoPDF:
             raise ErrorPDF("No se pudo leer el texto seleccionado.") from error
 
     def mover_objeto(self, indice: int, objeto, dx: float, dy: float):
-        """Mueve un texto o un dibujo `dx`, `dy` puntos. Devuelve el objeto ya movido."""
+        """Mueve un texto, dibujo, imagen o recuadro `dx`, `dy` puntos. Devuelve el objeto ya movido."""
+        if objeto.tipo in ("imagen", "blanco"):
+            antes = self._instantanea()
+            try:
+                nuevo = objetos.mover_imagen(self._doc[indice], objeto.xref, dx, dy)
+            except Exception as error:
+                self._restaurar_tras_error(antes)
+                raise ErrorPDF("No se pudo mover el objeto.") from error
+            self._registrar_cambio(antes)
+            return nuevo
         if objeto.tipo in dibujo.TIPOS:
             antes = self._instantanea()
             try:
