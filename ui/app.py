@@ -8,6 +8,7 @@ import customtkinter as ctk
 from core.documento import DocumentoPDF, ErrorPDF
 from ui import graficos, tema
 from ui.inicio import ZonaInicio
+from ui.unir_pdfs import VistaUnir
 from ui.vista_documento import VistaDocumento
 
 # (clave, texto, icono)
@@ -37,6 +38,7 @@ class App(ctk.CTk):
 
         self.documento = None
         self.vista = None
+        self.vista_unir = None  # pantalla de unir PDF (solo existe mientras está abierta)
         self._botones = {}
         self._iconos = {}
 
@@ -75,7 +77,7 @@ class App(ctk.CTk):
 
         acciones = {
             "abrir": self.abrir_pdf,
-            "unir": lambda: self._proximamente("Unir"),
+            "unir": self.abrir_unir,
             "dividir": lambda: self._proximamente("Dividir"),
             "organizar": self.organizar_paginas,
             "guardar": self.guardar,
@@ -122,13 +124,18 @@ class App(ctk.CTk):
     # ---------------------------------------------------------- acciones
 
     def abrir_pdf(self) -> None:
+        if self._unir_ocupado():
+            return
         ruta = filedialog.askopenfilename(
             parent=self,
             title="Abrir PDF",
             filetypes=[("Archivos PDF", "*.pdf")],
         )
-        if not ruta:
-            return
+        if ruta:
+            self._abrir_ruta(ruta)
+
+    def _abrir_ruta(self, ruta: str) -> None:
+        """Abre el PDF `ruta` en el visor (valida, pregunta por cambios sin guardar y lo muestra)."""
         if not self._es_pdf(ruta):
             messagebox.showerror(
                 TITULO, "El archivo seleccionado no parece ser un PDF válido.", parent=self
@@ -145,6 +152,7 @@ class App(ctk.CTk):
             messagebox.showerror(TITULO, str(error), parent=self)
             return
 
+        self._quitar_unir()
         self._cerrar_vista()
         self.documento = documento
         self.documento.al_cambiar_estado = self._al_cambiar_estado
@@ -164,6 +172,43 @@ class App(ctk.CTk):
         self.zona.place(relx=0.5, rely=0.5, anchor="center")
         self._actualizar_botones()
         self._actualizar_titulo()
+
+    def abrir_unir(self) -> None:
+        """Muestra la pantalla de unir PDF (si hay un PDF abierto, se cierra antes)."""
+        if self.vista_unir is not None:
+            return
+        if not self._confirmar_cambios():
+            return
+        self._cerrar_vista()
+        self.zona.place_forget()
+        self.vista_unir = VistaUnir(self.panel, self.cerrar_unir, self._abrir_ruta)
+        self.vista_unir.pack(fill="both", expand=True, padx=12, pady=12)
+        self._resaltar_boton("unir", True)
+        self._actualizar_botones()
+        self._actualizar_titulo()
+
+    def cerrar_unir(self) -> None:
+        """Sale de la pantalla de unir y vuelve al inicio."""
+        if self.vista_unir is None or self.vista_unir.ocupada:
+            return
+        self._quitar_unir()
+        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self._actualizar_botones()
+        self._actualizar_titulo()
+
+    def _quitar_unir(self) -> None:
+        """Destruye la pantalla de unir (sin mostrar nada en su lugar)."""
+        if self.vista_unir is not None:
+            self.vista_unir.destroy()
+            self.vista_unir = None
+            self._resaltar_boton("unir", False)
+
+    def _unir_ocupado(self) -> bool:
+        """True (y avisa) si la pantalla de unir está leyendo o uniendo archivos."""
+        if self.vista_unir is not None and self.vista_unir.ocupada:
+            messagebox.showinfo(TITULO, "Espera a que termine de unir los PDF.", parent=self)
+            return True
+        return False
 
     def guardar(self) -> bool:
         """Pide confirmación y guarda sobre el mismo archivo."""
@@ -221,7 +266,10 @@ class App(ctk.CTk):
 
     def _marcar_organizar(self, activo: bool) -> None:
         """El botón «Organizar» se ve resaltado mientras la pestaña está abierta."""
-        self._botones["organizar"].configure(
+        self._resaltar_boton("organizar", activo)
+
+    def _resaltar_boton(self, clave: str, activo: bool) -> None:
+        self._botones[clave].configure(
             fg_color=tema.ACENTO_SUAVE if activo else tema.BOTON,
             border_color=tema.ACENTO if activo else tema.BOTON_BORDE,
         )
@@ -268,8 +316,17 @@ class App(ctk.CTk):
         )
 
     def _al_salir(self) -> None:
+        if self.vista_unir is not None and self.vista_unir.ocupada:
+            salir = messagebox.askyesno(
+                TITULO,
+                "Se están uniendo PDF. Si sales ahora, el PDF nuevo no se creará.\n\n¿Quieres salir?",
+                parent=self,
+            )
+            if not salir:
+                return
         if not self._confirmar_cambios():
             return
+        self._quitar_unir()
         self._cerrar_vista()
         self.destroy()
 
@@ -310,7 +367,7 @@ class App(ctk.CTk):
 
     def _actualizar_titulo(self) -> None:
         if self.documento is None:
-            self.title(TITULO)
+            self.title(f"{TITULO} - Unir PDF" if self.vista_unir is not None else TITULO)
             return
         marca = " *" if self.documento.modificado else ""
         self.title(f"{TITULO} - {self.documento.nombre}{marca}")

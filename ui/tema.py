@@ -23,3 +23,12 @@ ACENTO_SUAVE = "#DBEAFE"
 FONDO_VISOR = "#E9ECF2"
 BORDE_PAGINA = "#CBD0D8"
 MINIATURAS_FONDO = "#F1F3F8"
+
+# Pantalla de unir PDF
+ACENTO_FUERTE = "#2563EB"        # botón principal (hover)
+ACENTO_DESACTIVADO = "#BFD3F8"   # botón principal sin poder usarse
+TARJETA = "#FFFFFF"
+TARJETA_BORDE = "#D9DDE3"
+PELIGRO = "#DC2626"
+PELIGRO_SUAVE = "#FEE2E2"
+BLANCO = "#FFFFFF"

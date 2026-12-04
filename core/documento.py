@@ -9,8 +9,6 @@ en memoria. Deshacer es volver a cargar esa copia. Es simple y sirve para
 cualquier herramienta futura (dibujo, imágenes, rotar páginas...).
 """
 import os
-import tempfile
-import time
 
 try:
     import pymupdf as fitz  # nombre nuevo (PyMuPDF >= 1.24.3)
@@ -19,15 +17,12 @@ except ImportError:  # pragma: no cover
 
 from PIL import Image
 
-from core import anotaciones, dibujo, imagenes, objetos, paginas
+from core import anotaciones, archivos, dibujo, imagenes, objetos, paginas
+from core.errores import ErrorPDF  # se sigue pudiendo importar desde core.documento
 from core import texto as modulo_texto
 
 MAX_PASOS = 50                      # cuántos cambios se pueden deshacer como máximo
 MAX_BYTES_HISTORIAL = 300 * 1024 * 1024  # memoria máxima del historial (en PDF grandes caben menos pasos)
-
-
-class ErrorPDF(Exception):
-    """El PDF no se pudo abrir, guardar o usar."""
 
 
 class DocumentoPDF:
@@ -459,40 +454,7 @@ class DocumentoPDF:
 
     def _escribir_seguro(self, datos: bytes, destino: str) -> None:
         """Escribe un temporal completo y solo después reemplaza a `destino`."""
-        temporal = None
-        try:
-            descriptor, temporal = tempfile.mkstemp(
-                prefix=".tmpdf_", suffix=".tmp", dir=os.path.dirname(destino)
-            )
-            with os.fdopen(descriptor, "wb") as archivo:
-                archivo.write(datos)
-                archivo.flush()
-                os.fsync(archivo.fileno())
-            self._reemplazar(temporal, destino)
-            temporal = None
-        except OSError as error:
-            raise ErrorPDF(
-                "No se pudo guardar el archivo. Revisa que tengas permiso en esa carpeta "
-                "y que el PDF no esté abierto en otro programa."
-            ) from error
-        finally:
-            if temporal and os.path.exists(temporal):
-                try:
-                    os.remove(temporal)
-                except OSError:
-                    pass
-
-    @staticmethod
-    def _reemplazar(origen: str, destino: str) -> None:
-        """os.replace con reintentos: OneDrive o el antivirus a veces bloquean el archivo un instante."""
-        for intento in range(5):
-            try:
-                os.replace(origen, destino)
-                return
-            except PermissionError:
-                if intento == 4:
-                    raise
-                time.sleep(0.25)
+        archivos.escribir_seguro(datos, destino)
 
     def cerrar(self) -> None:
         self._pila_deshacer.clear()

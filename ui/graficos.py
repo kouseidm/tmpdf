@@ -261,6 +261,25 @@ def _organizar(p):
     p.rectangulo(13.5, 13.5, 20, 20, 1.2)
 
 
+def _mas(p):
+    p.linea([(12, 5), (12, 19)])
+    p.linea([(5, 12), (19, 12)])
+
+
+def _cerrar(p):
+    p.linea([(6, 6), (18, 18)])
+    p.linea([(18, 6), (6, 18)])
+
+
+def _orden_az(p):
+    # flecha hacia abajo y las letras A y Z: ordenar por nombre
+    p.linea([(6, 4), (6, 20)])
+    p.linea([(3, 16.5), (6, 20), (9, 16.5)])
+    p.linea([(12, 10), (15, 4), (18, 10)])
+    p.linea([(13, 8), (17, 8)])
+    p.linea([(12.5, 14), (18, 14), (12.5, 21), (18, 21)])
+
+
 _ICONOS = {
     "imagen": _imagen,
     "blanco": _blanco,
@@ -291,6 +310,9 @@ _ICONOS = {
     "papelera": _papelera,
     "pagina_mas": _pagina_mas,
     "organizar": _organizar,
+    "mas": _mas,
+    "cerrar": _cerrar,
+    "orden_az": _orden_az,
 }
 
 
