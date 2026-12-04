@@ -1,10 +1,11 @@
 """Objetos de una página: seleccionar, mover, editar y borrar (PyMuPDF).
 
 Un "objeto" es una anotación creada por TmPDF: texto escrito, resaltado,
-subrayado o tachado. No importa nada de ui/. Los rectángulos que entrega son
+subrayado, tachado o un dibujo. No importa nada de ui/. Los rectángulos que entrega son
 de la página tal como se ve (con la rotación aplicada), en puntos.
 
 - Texto: se puede mover, editar y borrar.
+- Dibujos (lápiz, marcador y figuras): se pueden mover y borrar.
 - Resaltado, subrayado y tachado: van pegados al texto del PDF, así que solo
   se pueden seleccionar y borrar (moverlos no tendría sentido).
 """
@@ -15,7 +16,7 @@ try:
 except ImportError:  # pragma: no cover
     import fitz  # nombre clásico
 
-from core import geometria
+from core import dibujo, geometria
 from core import texto as modulo_texto
 
 # Tipo de anotación de PyMuPDF -> nombre que usa TmPDF
@@ -34,12 +35,14 @@ class ObjetoPDF:
     """Describe un objeto. `xref` es su número dentro del PDF (sirve para encontrarlo)."""
 
     xref: int
-    tipo: str     # "texto", "resaltar", "subrayar" o "tachar"
+    tipo: str     # "texto", "resaltar", "subrayar", "tachar" o uno de dibujo.TIPOS
     rect: tuple   # (x0, y0, x1, y1) en puntos, página como se ve
+    contorno: tuple = ()  # solo dibujos: sus líneas, para atinar con el clic
+    grosor: float = 0.0   # solo dibujos
 
     @property
     def movible(self) -> bool:
-        return self.tipo == "texto"
+        return self.tipo == "texto" or self.tipo in dibujo.TIPOS
 
     @property
     def editable(self) -> bool:
@@ -51,10 +54,17 @@ class ObjetoPDF:
 def _a_objeto(pagina, anotacion):
     """Convierte una anotación en ObjetoPDF (None si no es de un tipo que manejamos)."""
     tipo = TIPOS.get(anotacion.type[1])
-    if tipo is None:
+    trazo = dibujo.tipo_de(anotacion) if tipo is None else None
+    if tipo is None and trazo is None:
         return None
     r = geometria.a_visible(pagina, anotacion.rect)
-    return ObjetoPDF(anotacion.xref, tipo, (r.x0, r.y0, r.x1, r.y1))
+    rect = (r.x0, r.y0, r.x1, r.y1)
+    if trazo is None:
+        return ObjetoPDF(anotacion.xref, tipo, rect)
+    return ObjetoPDF(
+        anotacion.xref, trazo, rect,
+        dibujo.contorno(pagina, anotacion, trazo), anotacion.border["width"],
+    )
 
 
 def _buscar(pagina, xref):
@@ -85,7 +95,10 @@ def _leer(pagina, anotacion):
 # ---------------------------------------------------------------- operaciones
 
 def objeto_en(pagina, x, y):
-    """El objeto que está en el punto (x, y), o None. Si hay varios, gana el texto y luego el más reciente."""
+    """El objeto que está en el punto (x, y), o None.
+
+    Si hay varios, gana el texto, luego los dibujos y al final el marcado; entre iguales, el más reciente.
+    """
     mejor, mejor_clave = None, None
     for orden, anotacion in enumerate(pagina.annots()):
         objeto = _a_objeto(pagina, anotacion)
@@ -93,7 +106,11 @@ def objeto_en(pagina, x, y):
             continue
         x0, y0, x1, y1 = objeto.rect
         if x0 - TOLERANCIA <= x <= x1 + TOLERANCIA and y0 - TOLERANCIA <= y <= y1 + TOLERANCIA:
-            clave = (objeto.tipo == "texto", orden)
+            if objeto.contorno:  # en un dibujo hay que tocar la línea, no solo su recuadro
+                if dibujo.distancia((x, y), objeto.contorno) > objeto.grosor / 2 + TOLERANCIA * 2:
+                    continue
+            prioridad = 2 if objeto.tipo == "texto" else 1 if objeto.contorno else 0
+            clave = (prioridad, orden)
             if mejor_clave is None or clave > mejor_clave:
                 mejor, mejor_clave = objeto, clave
     return mejor
@@ -142,6 +159,18 @@ def reemplazar_texto(pagina, xref, texto=None, estilo=None, dx=0.0, dy=0.0):
         nueva, _ = modulo_texto.crear_anotacion_texto(pagina, texto, x, y, estilo)
         objeto = _a_objeto(pagina, nueva)
     return objeto, cambiados
+
+
+def mover_dibujo(pagina, xref, dx, dy):
+    """Mueve un dibujo y devuelve el objeto nuevo. Crea la copia antes de borrar el original."""
+    anotacion = _buscar(pagina, xref)
+    if dibujo.tipo_de(anotacion) is None:
+        raise ValueError("Esta acción solo funciona con dibujos.")
+    nueva = dibujo.mover_dibujo(pagina, anotacion, dx, dy)
+    objeto = _a_objeto(pagina, nueva)
+    # Se busca otra vez: la referencia anterior puede dejar de ser válida al crear otra anotación.
+    pagina.delete_annot(_buscar(pagina, xref))
+    return objeto
 
 
 def borrar_objeto(pagina, xref):

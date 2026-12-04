@@ -177,7 +177,14 @@ def _rehacer(p):
     _flecha_curva(p, espejo=True)
 
 
+def _dibujo(p):
+    # lápiz inclinado
+    p.linea([(4, 20), (5, 15), (16, 4), (20, 8), (9, 19), (4, 20)])
+    p.linea([(14, 6), (18, 10)])
+
+
 _ICONOS = {
+    "dibujo": _dibujo,
     "carpeta": _carpeta,
     "unir": _unir,
     "dividir": _dividir,

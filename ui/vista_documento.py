@@ -12,9 +12,11 @@ from PIL import Image, ImageTk
 from tkinter import colorchooser, messagebox
 
 from core.anotaciones import COLOR_POR_DEFECTO, COLORES
+from core.dibujo import COLORES_TRAZO, EstiloTrazo
 from core.documento import ErrorPDF
 from core.texto import COLORES_TEXTO, FAMILIAS, EstiloTexto
 from ui import graficos, tema
+from ui.herramienta_dibujo import HerramientaDibujo
 from ui.herramienta_marcado import HerramientaMarcado
 from ui.herramienta_seleccion import HerramientaSeleccion
 from ui.herramienta_texto import HerramientaTexto
@@ -34,7 +36,18 @@ HERRAMIENTAS = (
     ("subrayar", "Subrayar"),
     ("tachar", "Tachar"),
     ("texto", "Texto"),
+    ("dibujo", "Dibujar"),
 )
+TIPOS_DIBUJO = (
+    ("lapiz", "Lápiz"),
+    ("marcador", "Marcador"),
+    ("rectangulo", "Rectángulo"),
+    ("circulo", "Círculo"),
+    ("triangulo", "Triángulo"),
+    ("flecha", "Flecha"),
+    ("linea", "Línea"),
+)
+GROSORES = ("1", "2", "3", "5", "8", "12", "18", "24")
 TAMANOS_TEXTO = (
     "6", "8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28",
     "32", "36", "48", "60", "72", "96", "120", "150", "200",
@@ -209,6 +222,10 @@ class _ColumnaPaginas(tk.Canvas):
         self._reserva.clear()
         self._dibujar()
 
+    def tamano(self, i):
+        """(ancho, alto) en píxeles de la página `i` tal como está dibujada."""
+        return self._tams[i]
+
     def origen(self, i):
         """Esquina superior izquierda de la página `i` en coordenadas del canvas."""
         ancho, _alto = self._tams[i]
@@ -357,6 +374,7 @@ class VistaDocumento(ctk.CTkFrame):
         self._crear_barra(nombre)
         self._crear_herramientas()
         self._crear_barra_texto()
+        self._crear_barra_dibujo()
         self._crear_cuerpo()
         self._actualizar_herramientas()
 
@@ -516,6 +534,15 @@ class VistaDocumento(ctk.CTkFrame):
             self._estilo_texto,
             self._escribir,
             self.paginas.origen,
+        )
+        self.dibujo = HerramientaDibujo(
+            self.paginas,
+            self.paginas.ubicar,
+            self.paginas.origen,
+            self.paginas.tamano,
+            lambda: self.zoom * PX_POR_PUNTO,
+            self._estilo_trazo,
+            self._dibujar,
         )
         self.seleccion = HerramientaSeleccion(
             self.paginas,
@@ -705,6 +732,8 @@ class VistaDocumento(ctk.CTkFrame):
             return "seleccion"
         if self.texto.activa:
             return "texto"
+        if self.dibujo.activa:
+            return "dibujo"
         return self.marcado.tipo if self.marcado.activa else None
 
     def _seleccion_es_texto(self) -> bool:
@@ -727,7 +756,12 @@ class VistaDocumento(ctk.CTkFrame):
         # seleccionar, empujaría el visor hacia abajo y el segundo clic de un doble clic
         # caería fuera del texto.
         con_barra_texto = activa in ("texto", "seleccion")
-        con_colores = activa not in ("texto", "seleccion")
+        con_colores = activa not in ("texto", "seleccion", "dibujo")
+        if activa == "dibujo":
+            self._barra_dibujo.grid()
+            self._actualizar_barra_dibujo()
+        else:
+            self._barra_dibujo.grid_remove()
         if con_barra_texto:
             self._barra_texto.grid()
         else:
@@ -767,6 +801,8 @@ class VistaDocumento(ctk.CTkFrame):
             self.seleccion.activar()
         elif tipo == "texto":
             self.texto.activar()
+        elif tipo == "dibujo":
+            self.dibujo.activar()
         else:
             self.marcado.activar(tipo)
             self.marcado.color = COLOR_POR_DEFECTO[tipo]
@@ -776,6 +812,7 @@ class VistaDocumento(ctk.CTkFrame):
     def _apagar_herramientas(self) -> None:
         self.texto.desactivar()
         self.marcado.desactivar()
+        self.dibujo.desactivar()
         self.seleccion.desactivar()
 
     def _desactivar_herramienta(self) -> None:
@@ -864,6 +901,109 @@ class VistaDocumento(ctk.CTkFrame):
                 "y se cambiaron por «?».",
                 parent=self.winfo_toplevel(),
             )
+
+    # ------------------------------------------------------------- dibujo
+
+    def _crear_barra_dibujo(self) -> None:
+        """Opciones de la herramienta Dibujar: qué dibujar, color y grosor."""
+        barra = ctk.CTkFrame(self, height=44, corner_radius=8, fg_color=tema.BARRA)
+        barra.grid(row=2, column=0, sticky="ew", pady=(0, 10))  # mismo sitio que la barra de texto
+        barra.pack_propagate(False)
+        barra.grid_remove()
+        self._barra_dibujo = barra
+
+        self._tipo_dibujo = "lapiz"
+        # Cada tipo recuerda su color y grosor (el marcador empieza amarillo y grueso).
+        self._ajustes_dibujo = {t: ["rojo", "2"] for t, _ in TIPOS_DIBUJO}
+        self._ajustes_dibujo["marcador"] = ["amarillo", "12"]
+
+        self._botones_dibujo = {}
+        for tipo, texto in TIPOS_DIBUJO:
+            boton = ctk.CTkButton(
+                barra,
+                text=texto,
+                command=lambda t=tipo: self._elegir_tipo_dibujo(t),
+                width=60,
+                **self._estilo_btn(),
+            )
+            boton.pack(side="left", padx=(6, 0), pady=7)
+            self._botones_dibujo[tipo] = boton
+
+        ctk.CTkFrame(barra, width=1, fg_color=tema.LINEA).pack(side="left", fill="y", padx=10, pady=8)
+        self._botones_color_trazo = {}
+        for nombre, rgb in COLORES_TRAZO.items():
+            boton = ctk.CTkButton(
+                barra,
+                text="",
+                command=lambda c=nombre: self._elegir_color_trazo(c),
+                width=22,
+                height=22,
+                corner_radius=11,
+                border_width=0,
+                border_color=tema.ACENTO,
+                fg_color=self._hex(rgb),
+                hover_color=self._hex(rgb),
+            )
+            boton.pack(side="left", padx=2, pady=11)
+            self._botones_color_trazo[nombre] = boton
+
+        ctk.CTkLabel(barra, text="Grosor", text_color=tema.TEXTO_SUAVE, font=ctk.CTkFont(size=13)).pack(
+            side="left", padx=(8, 6)
+        )
+        self._menu_grosor = ctk.CTkOptionMenu(
+            barra,
+            values=list(GROSORES),
+            command=self._elegir_grosor,
+            width=66,
+            height=30,
+            fg_color=tema.BOTON,
+            button_color=tema.BOTON_BORDE,
+            button_hover_color=tema.BOTON_BORDE,
+            text_color=tema.TEXTO,
+            dropdown_fg_color=tema.PANEL,
+            dropdown_text_color=tema.TEXTO,
+            dropdown_hover_color=tema.BOTON_HOVER,
+            font=ctk.CTkFont(size=13),
+        )
+        self._menu_grosor.pack(side="left", pady=7)
+
+    def _actualizar_barra_dibujo(self) -> None:
+        color, grosor = self._ajustes_dibujo[self._tipo_dibujo]
+        for tipo, boton in self._botones_dibujo.items():
+            elegido = tipo == self._tipo_dibujo
+            boton.configure(
+                fg_color=tema.ACENTO_SUAVE if elegido else tema.BOTON,
+                border_color=tema.ACENTO if elegido else tema.BOTON_BORDE,
+            )
+        for nombre, boton in self._botones_color_trazo.items():
+            boton.configure(border_width=3 if nombre == color else 0)
+        self._menu_grosor.set(grosor)
+
+    def _elegir_tipo_dibujo(self, tipo) -> None:
+        self._tipo_dibujo = self.dibujo.tipo = tipo
+        self._actualizar_barra_dibujo()
+        self.paginas.focus_set()
+
+    def _elegir_color_trazo(self, nombre) -> None:
+        self._ajustes_dibujo[self._tipo_dibujo][0] = nombre
+        self._actualizar_barra_dibujo()
+
+    def _elegir_grosor(self, valor) -> None:
+        self._ajustes_dibujo[self._tipo_dibujo][1] = valor
+        self.paginas.focus_set()
+
+    def _estilo_trazo(self) -> EstiloTrazo:
+        color, grosor = self._ajustes_dibujo[self._tipo_dibujo]
+        return EstiloTrazo(color=COLORES_TRAZO[color], grosor=float(grosor))
+
+    def _dibujar(self, indice, tipo, puntos, estilo) -> None:
+        """Coloca el dibujo en el documento y vuelve a dibujar la página y su miniatura."""
+        try:
+            self.documento.dibujar(indice, tipo, puntos, estilo)
+        except ErrorPDF as error:
+            self._error(error)
+            return
+        self._refrescar_pagina(indice)
 
     # ---------------------------------------------------------- selección
 
@@ -1039,6 +1179,7 @@ class VistaDocumento(ctk.CTkFrame):
 
     def _aplicar_zoom(self, nuevo, ajuste=False) -> None:
         self.confirmar_texto_pendiente()  # la cajita de texto no sobrevive al cambio de zoom
+        self.dibujo.cancelar()  # un trazo a medias quedaría mal ubicado
         nuevo = min(max(nuevo, ZOOM_MIN), ZOOM_MAX)
         self._ajuste = ajuste
         if self._listo and abs(nuevo - self.zoom) < 1e-4:

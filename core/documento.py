@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover
 
 from PIL import Image
 
-from core import anotaciones, objetos
+from core import anotaciones, dibujo, objetos
 from core import texto as modulo_texto
 
 MAX_PASOS = 50                      # cuántos cambios se pueden deshacer como máximo
@@ -217,6 +217,16 @@ class DocumentoPDF:
         self._registrar_cambio(antes)
         return cambiados
 
+    def dibujar(self, indice: int, tipo: str, puntos, estilo) -> None:
+        """Agrega un trazo o figura. `puntos` en puntos de la página como se ve."""
+        antes = self._instantanea()
+        try:
+            dibujo.agregar_dibujo(self._doc[indice], tipo, puntos, estilo)
+        except Exception as error:
+            self._restaurar_tras_error(antes)
+            raise ErrorPDF("No se pudo dibujar en la página.") from error
+        self._registrar_cambio(antes)
+
     # ------------------------------------------------------------ objetos
 
     def _pagina(self, indice: int):
@@ -241,7 +251,16 @@ class DocumentoPDF:
             raise ErrorPDF("No se pudo leer el texto seleccionado.") from error
 
     def mover_objeto(self, indice: int, objeto, dx: float, dy: float):
-        """Mueve un objeto de texto `dx`, `dy` puntos. Devuelve el objeto ya movido."""
+        """Mueve un texto o un dibujo `dx`, `dy` puntos. Devuelve el objeto ya movido."""
+        if objeto.tipo in dibujo.TIPOS:
+            antes = self._instantanea()
+            try:
+                nuevo = objetos.mover_dibujo(self._doc[indice], objeto.xref, dx, dy)
+            except Exception as error:
+                self._restaurar_tras_error(antes)
+                raise ErrorPDF("No se pudo mover el dibujo.") from error
+            self._registrar_cambio(antes)
+            return nuevo
         nuevo, _cambiados = self._cambiar_texto(indice, objeto, None, None, dx, dy, "mover")
         return nuevo
 
@@ -293,7 +312,10 @@ class DocumentoPDF:
         destino = os.path.abspath(destino)
 
         try:
-            datos = self._doc.tobytes(garbage=3, deflate=True)
+            # Se comprime una copia: "garbage" renumera los objetos y, hecho sobre el
+            # documento abierto, el objeto seleccionado dejaría de encontrarse.
+            with fitz.open(stream=self._doc.tobytes(), filetype="pdf") as copia:
+                datos = copia.tobytes(garbage=3, deflate=True)
         except Exception as error:
             raise ErrorPDF("No se pudo generar el PDF para guardarlo.") from error
 
