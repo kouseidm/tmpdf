@@ -7,6 +7,7 @@ import customtkinter as ctk
 
 from core.documento import DocumentoPDF, ErrorPDF
 from ui import graficos, tema
+from ui.dividir_pdf import VistaDividir
 from ui.inicio import ZonaInicio
 from ui.unir_pdfs import VistaUnir
 from ui.vista_documento import VistaDocumento
@@ -39,6 +40,7 @@ class App(ctk.CTk):
         self.documento = None
         self.vista = None
         self.vista_unir = None  # pantalla de unir PDF (solo existe mientras está abierta)
+        self.vista_dividir = None  # pantalla de dividir PDF (solo existe mientras está abierta)
         self._botones = {}
         self._iconos = {}
 
@@ -78,7 +80,7 @@ class App(ctk.CTk):
         acciones = {
             "abrir": self.abrir_pdf,
             "unir": self.abrir_unir,
-            "dividir": lambda: self._proximamente("Dividir"),
+            "dividir": self.abrir_dividir,
             "organizar": self.organizar_paginas,
             "guardar": self.guardar,
             "guardar_como": self.guardar_como,
@@ -124,7 +126,7 @@ class App(ctk.CTk):
     # ---------------------------------------------------------- acciones
 
     def abrir_pdf(self) -> None:
-        if self._unir_ocupado():
+        if self._unir_ocupado() or self._dividir_ocupado():
             return
         ruta = filedialog.askopenfilename(
             parent=self,
@@ -153,6 +155,7 @@ class App(ctk.CTk):
             return
 
         self._quitar_unir()
+        self._quitar_dividir()
         self._cerrar_vista()
         self.documento = documento
         self.documento.al_cambiar_estado = self._al_cambiar_estado
@@ -175,10 +178,11 @@ class App(ctk.CTk):
 
     def abrir_unir(self) -> None:
         """Muestra la pantalla de unir PDF (si hay un PDF abierto, se cierra antes)."""
-        if self.vista_unir is not None:
+        if self.vista_unir is not None or self._dividir_ocupado():
             return
         if not self._confirmar_cambios():
             return
+        self._quitar_dividir()
         self._cerrar_vista()
         self.zona.place_forget()
         self.vista_unir = VistaUnir(self.panel, self.cerrar_unir, self._abrir_ruta)
@@ -207,6 +211,45 @@ class App(ctk.CTk):
         """True (y avisa) si la pantalla de unir está leyendo o uniendo archivos."""
         if self.vista_unir is not None and self.vista_unir.ocupada:
             messagebox.showinfo(TITULO, "Espera a que termine de unir los PDF.", parent=self)
+            return True
+        return False
+
+    def abrir_dividir(self) -> None:
+        """Muestra la pantalla de dividir PDF. Si hay un PDF abierto, se cierra y se usa para dividir."""
+        if self.vista_dividir is not None or self._unir_ocupado():
+            return
+        if not self._confirmar_cambios():
+            return
+        ruta = self.documento.ruta if self.documento is not None else None
+        self._quitar_unir()
+        self._cerrar_vista()
+        self.zona.place_forget()
+        self.vista_dividir = VistaDividir(self.panel, self.cerrar_dividir, self._abrir_ruta, ruta)
+        self.vista_dividir.pack(fill="both", expand=True, padx=12, pady=12)
+        self._resaltar_boton("dividir", True)
+        self._actualizar_botones()
+        self._actualizar_titulo()
+
+    def cerrar_dividir(self) -> None:
+        """Sale de la pantalla de dividir y vuelve al inicio."""
+        if self.vista_dividir is None or self.vista_dividir.ocupada:
+            return
+        self._quitar_dividir()
+        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self._actualizar_botones()
+        self._actualizar_titulo()
+
+    def _quitar_dividir(self) -> None:
+        """Destruye la pantalla de dividir (sin mostrar nada en su lugar)."""
+        if self.vista_dividir is not None:
+            self.vista_dividir.destroy()
+            self.vista_dividir = None
+            self._resaltar_boton("dividir", False)
+
+    def _dividir_ocupado(self) -> bool:
+        """True (y avisa) si la pantalla de dividir está creando los PDF nuevos."""
+        if self.vista_dividir is not None and self.vista_dividir.ocupada:
+            messagebox.showinfo(TITULO, "Espera a que termine de dividir el PDF.", parent=self)
             return True
         return False
 
@@ -324,9 +367,18 @@ class App(ctk.CTk):
             )
             if not salir:
                 return
+        if self.vista_dividir is not None and self.vista_dividir.ocupada:
+            salir = messagebox.askyesno(
+                TITULO,
+                "Se está dividiendo un PDF. Si sales ahora, los archivos nuevos no se terminarán de crear.\n\n¿Quieres salir?",
+                parent=self,
+            )
+            if not salir:
+                return
         if not self._confirmar_cambios():
             return
         self._quitar_unir()
+        self._quitar_dividir()
         self._cerrar_vista()
         self.destroy()
 
@@ -367,7 +419,12 @@ class App(ctk.CTk):
 
     def _actualizar_titulo(self) -> None:
         if self.documento is None:
-            self.title(f"{TITULO} - Unir PDF" if self.vista_unir is not None else TITULO)
+            if self.vista_unir is not None:
+                self.title(f"{TITULO} - Unir PDF")
+            elif self.vista_dividir is not None:
+                self.title(f"{TITULO} - Dividir PDF")
+            else:
+                self.title(TITULO)
             return
         marca = " *" if self.documento.modificado else ""
         self.title(f"{TITULO} - {self.documento.nombre}{marca}")

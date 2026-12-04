@@ -32,3 +32,14 @@ TARJETA_BORDE = "#D9DDE3"
 PELIGRO = "#DC2626"
 PELIGRO_SUAVE = "#FEE2E2"
 BLANCO = "#FFFFFF"
+
+# Pantalla de dividir PDF: un color por cada archivo nuevo (borde, fondo suave)
+COLORES_ARCHIVO = (
+    ("#3B82F6", "#DBEAFE"),  # azul
+    ("#10B981", "#D1FAE5"),  # verde
+    ("#F59E0B", "#FEF3C7"),  # ámbar
+    ("#8B5CF6", "#EDE9FE"),  # violeta
+    ("#EC4899", "#FCE7F3"),  # rosa
+    ("#14B8A6", "#CCFBF1"),  # turquesa
+)
+PAGINA_APAGADA = "#EEF0F4"       # página que no entra en ningún archivo

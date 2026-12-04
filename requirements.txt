@@ -1,4 +1,4 @@
-pymupdf>=1.24
+pymupdf>=1.26
 pypdf>=4.0
 customtkinter>=5.2
 pillow>=10.0
