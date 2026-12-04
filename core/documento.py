@@ -390,6 +390,20 @@ class DocumentoPDF:
         movidas = set(indices)
         return [nueva for nueva, vieja in enumerate(orden) if vieja in movidas]
 
+    def agregar_pagina_en_blanco(self, hueco: int) -> int:
+        """Agrega una página en blanco en el hueco (0 a total). Devuelve su índice.
+
+        Tiene el mismo tamaño que la página vecina (la anterior; si es la primera, la siguiente).
+        """
+        vecina = hueco - 1 if hueco > 0 else 0
+        ancho, alto = self.tamano_pagina(min(max(vecina, 0), self.total_paginas - 1))
+        resultado = []
+        self._cambiar_paginas(
+            lambda: resultado.append(paginas.insertar_en_blanco(self._doc, hueco, ancho, alto)),
+            "agregar la página en blanco",
+        )
+        return resultado[0]
+
     def _cambiar_paginas(self, accion, que: str) -> None:
         antes = self._instantanea()
         try:

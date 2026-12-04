@@ -49,6 +49,15 @@ def reordenar(doc, orden) -> None:
     doc.select(orden)
 
 
+def insertar_en_blanco(doc, hueco, ancho, alto) -> int:
+    """Inserta una página en blanco en el hueco indicado (0 = antes de la primera,
+    total = después de la última). Devuelve su índice."""
+    if hueco < 0 or hueco > doc.page_count:
+        raise ValueError("La posición de la página nueva no es válida.")
+    doc.new_page(pno=hueco, width=ancho, height=alto)
+    return hueco
+
+
 def extraer(datos: bytes, indices) -> bytes:
     """Un PDF nuevo solo con esas páginas. `datos` es el PDF completo; no se modifica."""
     with fitz.open(stream=datos, filetype="pdf") as copia:

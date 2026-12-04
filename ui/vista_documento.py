@@ -23,6 +23,7 @@ from ui.herramienta_insertar import HerramientaInsertar
 from ui.herramienta_marcado import HerramientaMarcado
 from ui.herramienta_seleccion import HerramientaSeleccion
 from ui.herramienta_texto import HerramientaTexto
+from ui.organizador_paginas import OrganizadorPaginas
 from ui.seleccion_paginas import SeleccionPaginas
 
 PX_POR_PUNTO = 96 / 72  # 100 % = tamaño en pantalla a 96 ppp (como otros visores)
@@ -466,6 +467,9 @@ class VistaDocumento(ctk.CTkFrame):
         self._listo = False
         self._editando_pagina = False
         self._trabajos = {}
+        self.organizador = None      # la pestaña de organizar páginas (se crea la primera vez que se abre)
+        self._en_organizador = False
+        self.al_cambiar_organizador = None  # función(activo: bool); la ventana la usa para marcar su botón
 
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(3, weight=1)
@@ -568,6 +572,7 @@ class VistaDocumento(ctk.CTkFrame):
     def _crear_cuerpo(self) -> None:
         cuerpo = ctk.CTkFrame(self, fg_color="transparent")
         cuerpo.grid(row=3, column=0, sticky="nsew")
+        self._cuerpo = cuerpo
         cuerpo.grid_columnconfigure(1, weight=1)
         cuerpo.grid_rowconfigure(0, weight=1)
 
@@ -716,6 +721,7 @@ class VistaDocumento(ctk.CTkFrame):
         barra = ctk.CTkFrame(self, height=44, corner_radius=8, fg_color=tema.BARRA)
         barra.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         barra.pack_propagate(False)
+        self._barra_herramientas = barra
 
         self._botones_herramienta = {}
         self._iconos_herramienta = []  # hay que guardarlos o Tk los borra
@@ -1272,6 +1278,8 @@ class VistaDocumento(ctk.CTkFrame):
         if self._ajuste:
             self._ajustar_ancho()
         self._actualizar_indicadores()
+        if self._en_organizador:
+            self.organizador.recargar(min(elegidas) if elegidas else None)
 
     def _antes_de_cambiar_paginas(self) -> None:
         self.confirmar_texto_pendiente()
@@ -1281,6 +1289,17 @@ class VistaDocumento(ctk.CTkFrame):
 
     def rotar_seleccion(self) -> None:
         """Botón Rotar de la barra lateral: las páginas elegidas, o la que se está viendo."""
+        if self._en_organizador:
+            elegida = self.organizador.seleccionada()
+            if elegida is None:
+                messagebox.showinfo(
+                    "TMPDF",
+                    "Haz clic en una página para elegirla, o usa el botón de girar de cada hoja.",
+                    parent=self.winfo_toplevel(),
+                )
+                return
+            self._rotar_paginas([elegida], 90)
+            return
         indices = self.seleccion_paginas.seleccionadas() or [self.paginas.pagina_actual()]
         self._rotar_paginas(indices, 90)
 
@@ -1323,6 +1342,64 @@ class VistaDocumento(ctk.CTkFrame):
             return
         if nuevas:
             self._recargar_paginas(nuevas)
+
+    def _agregar_pagina_en_blanco(self, hueco) -> None:
+        """Agrega una página en blanco en el hueco (0 = antes de la primera, total = al final)."""
+        self._antes_de_cambiar_paginas()
+        try:
+            indice = self.documento.agregar_pagina_en_blanco(hueco)
+        except ErrorPDF as error:
+            self._error(error)
+            return
+        self._recargar_paginas([indice])
+
+    # ------------------------------------------------------------ organizador
+
+    def alternar_organizador(self) -> None:
+        """Botón de la barra: entra a la pestaña de organizar páginas o vuelve al visor."""
+        if self._en_organizador:
+            self._volver_al_visor()
+        else:
+            self._abrir_organizador()
+
+    def _abrir_organizador(self) -> None:
+        self._antes_de_cambiar_paginas()  # coloca un texto a medias y suelta herramientas
+        self._desactivar_herramienta()
+        if self.organizador is None:
+            self.organizador = OrganizadorPaginas(
+                self,
+                self.documento,
+                self._volver_al_visor,
+                self._rotar_paginas,
+                self._eliminar_paginas,
+                self._mover_paginas,
+                self._agregar_pagina_en_blanco,
+            )
+        self._barra_herramientas.grid_remove()
+        self._cuerpo.grid_remove()
+        self.organizador.grid(row=1, column=0, rowspan=3, sticky="nsew")
+        self._en_organizador = True
+        if self.al_cambiar_organizador:
+            self.al_cambiar_organizador(True)
+        self.update_idletasks()
+        self.organizador.recargar(self.paginas.pagina_actual())  # resalta la página que se veía
+        self.organizador.enfocar()
+
+    def _volver_al_visor(self) -> None:
+        if not self._en_organizador:
+            return
+        indice = self.organizador.seleccionada()
+        self.organizador.grid_remove()
+        self._barra_herramientas.grid()
+        self._cuerpo.grid()
+        self._en_organizador = False
+        if self.al_cambiar_organizador:
+            self.al_cambiar_organizador(False)
+        self._actualizar_herramientas()
+        self.update_idletasks()
+        if indice is not None:
+            self.ir_a_pagina(indice)  # el visor se queda en la página que se resaltó
+        self.paginas.focus_set()
 
     def _extraer_paginas(self, indices) -> None:
         self.confirmar_texto_pendiente()

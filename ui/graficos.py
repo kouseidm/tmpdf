@@ -231,6 +231,36 @@ def _blanco(p):
     p.linea([(15, 9), (9, 15)])
 
 
+def _lupa(p):
+    p.circulo(10.5, 10.5, 6.5)
+    p.linea([(15.5, 15.5), (20, 20)])
+
+
+def _papelera(p):
+    p.linea([(4, 6.5), (20, 6.5)])
+    p.linea([(9, 6.5), (9, 4), (15, 4), (15, 6.5)])
+    p.linea([(6, 6.5), (7, 20), (17, 20), (18, 6.5)])
+    p.linea([(10, 10.5), (10, 16)])
+    p.linea([(14, 10.5), (14, 16)])
+
+
+def _pagina_mas(p):
+    # hoja con esquina doblada y un "+" (agregar página en blanco)
+    p.linea([(14, 3), (7, 3), (5, 5), (5, 19), (7, 21), (11, 21)])
+    p.linea([(14, 3), (19, 8), (19, 11)])
+    p.linea([(14, 3), (14, 8), (19, 8)])
+    p.linea([(17.5, 14), (17.5, 20.5)])
+    p.linea([(14.25, 17.25), (20.75, 17.25)])
+
+
+def _organizar(p):
+    # cuadrícula de 2 x 2: organizar páginas
+    p.rectangulo(4, 4, 10.5, 10.5, 1.2)
+    p.rectangulo(13.5, 4, 20, 10.5, 1.2)
+    p.rectangulo(4, 13.5, 10.5, 20, 1.2)
+    p.rectangulo(13.5, 13.5, 20, 20, 1.2)
+
+
 _ICONOS = {
     "imagen": _imagen,
     "blanco": _blanco,
@@ -257,6 +287,10 @@ _ICONOS = {
     "flecha": _flecha,
     "linea": _linea,
     "borrador": _goma,
+    "lupa": _lupa,
+    "papelera": _papelera,
+    "pagina_mas": _pagina_mas,
+    "organizar": _organizar,
 }
 
 

@@ -15,13 +15,13 @@ BOTONES = (
     ("abrir", "Abrir PDF", "carpeta"),
     ("unir", "Unir", "unir"),
     ("dividir", "Dividir", "dividir"),
-    ("rotar", "Rotar", "rotar"),
+    ("organizar", "Organizar", "organizar"),
     ("guardar", "Guardar", "guardar"),
     ("guardar_como", "Guardar como", "guardar_como"),
 )
 
 # Botones que solo tienen sentido con un PDF abierto.
-NECESITAN_PDF = {"rotar", "guardar", "guardar_como"}
+NECESITAN_PDF = {"organizar", "guardar", "guardar_como"}
 
 TITULO = "TMPDF"
 
@@ -77,7 +77,7 @@ class App(ctk.CTk):
             "abrir": self.abrir_pdf,
             "unir": lambda: self._proximamente("Unir"),
             "dividir": lambda: self._proximamente("Dividir"),
-            "rotar": self.rotar,
+            "organizar": self.organizar_paginas,
             "guardar": self.guardar,
             "guardar_como": self.guardar_como,
         }
@@ -153,6 +153,7 @@ class App(ctk.CTk):
             self.panel, documento, documento.nombre, self.cerrar_pdf
         )
         self.vista.pack(fill="both", expand=True, padx=12, pady=12)
+        self.vista.al_cambiar_organizador = self._marcar_organizar
         self._actualizar_botones()
         self._actualizar_titulo()
 
@@ -213,9 +214,17 @@ class App(ctk.CTk):
         self._actualizar_titulo()
         return True
 
-    def rotar(self) -> None:
+    def organizar_paginas(self) -> None:
+        """Cambia entre el visor y la pestaña de organizar páginas."""
         if self.vista is not None:
-            self.vista.rotar_seleccion()
+            self.vista.alternar_organizador()
+
+    def _marcar_organizar(self, activo: bool) -> None:
+        """El botón «Organizar» se ve resaltado mientras la pestaña está abierta."""
+        self._botones["organizar"].configure(
+            fg_color=tema.ACENTO_SUAVE if activo else tema.BOTON,
+            border_color=tema.ACENTO if activo else tema.BOTON_BORDE,
+        )
 
     def deshacer(self) -> None:
         if self.vista is not None:
@@ -293,6 +302,7 @@ class App(ctk.CTk):
         if self.vista is not None:
             self.vista.destroy()
             self.vista = None
+            self._marcar_organizar(False)
         if self.documento is not None:
             self.documento.al_cambiar_estado = None
             self.documento.cerrar()
