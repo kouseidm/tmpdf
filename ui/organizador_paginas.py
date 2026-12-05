@@ -106,12 +106,16 @@ class CuadriculaPaginas(tk.Canvas):
 
     def _rueda(self, evento):
         if evento.num == 4:
-            sentido = 1
+            delta = 120
         elif evento.num == 5:
-            sentido = -1
+            delta = -120
         else:
-            sentido = 1 if evento.delta > 0 else -1
-        self.yview_scroll(-sentido * 3, "units")
+            delta = evento.delta
+        self._acum_rueda = getattr(self, "_acum_rueda", 0) + delta
+        pasos = int(self._acum_rueda / 40)
+        if pasos:
+            self._acum_rueda -= pasos * 40
+            self.yview_scroll(-pasos, "units")
         return "break"
 
     def _tecla_suprimir(self, _evento=None) -> None:

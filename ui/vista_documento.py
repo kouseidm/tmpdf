@@ -157,6 +157,7 @@ class _ColumnaPaginas(tk.Canvas):
         self.al_redimensionar = None
         self.al_zoom = None  # recibe +1 / -1 con Ctrl + rueda
 
+        self.bind("<Enter>", lambda _e: self.focus_set())
         self.bind("<Configure>", self._al_configurar)
         self.bind("<MouseWheel>", self._rueda)
         self.bind("<Button-4>", self._rueda)
@@ -428,20 +429,30 @@ class _ColumnaPaginas(tk.Canvas):
 
     def _rueda(self, evento):
         if evento.num == 4:
-            sentido = 1
+            delta = 120
         elif evento.num == 5:
-            sentido = -1
+            delta = -120
         else:
-            sentido = 1 if evento.delta > 0 else -1
+            delta = evento.delta
 
-        if evento.state & 0x4 and self.al_zoom:  # Ctrl + rueda = zoom
-            self.al_zoom(sentido)
-        elif evento.state & 0x1:  # Shift + rueda = horizontal
-            self.xview_scroll(-sentido * 3, "units")
-        else:
-            self.yview_scroll(-sentido * 3, "units")
+        if evento.state & 0x4 and self.al_zoom:  # Ctrl + rueda (o pellizco) = zoom
+            self._acum_zoom = getattr(self, "_acum_zoom", 0) + delta
+            if abs(self._acum_zoom) >= 120:
+                self.al_zoom(1 if self._acum_zoom > 0 else -1)
+                self._acum_zoom = 0
+            return "break"
+
+        # Acumula el delta: la rueda da 120 por clic, el touchpad da valores chicos
+        self._acum_rueda = getattr(self, "_acum_rueda", 0) + delta
+        pasos = int(self._acum_rueda / 40)  # 120 / 40 = 3 unidades por clic, como antes
+        if pasos:
+            self._acum_rueda -= pasos * 40
+            if evento.state & 0x1:  # Shift + rueda = horizontal
+                self.xview_scroll(-pasos, "units")
+            else:
+                self.yview_scroll(-pasos, "units")
         return "break"
-
+    
     def _clic(self, evento) -> None:
         self.focus_set()
         if not (self.al_clic_pagina and self._tams):
