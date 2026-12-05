@@ -672,7 +672,9 @@ class VistaDocumento(ctk.CTkFrame):
         self.marcado = HerramientaMarcado(
             self.paginas,
             self.paginas.ubicar,
+            self.paginas.origen,
             lambda: self.zoom * PX_POR_PUNTO,
+            self.documento.caracteres_pagina,
             self._marcar,
         )
         self.texto = HerramientaTexto(
@@ -1002,10 +1004,10 @@ class VistaDocumento(ctk.CTkFrame):
         self.marcado.color = nombre
         self._actualizar_herramientas()
 
-    def _marcar(self, indice, tipo, rect, color):
+    def _marcar(self, indice, tipo, desde, hasta, color):
         """Aplica el marcado en el documento y vuelve a dibujar la página y su miniatura."""
         try:
-            cantidad = self.documento.marcar_texto(indice, tipo, rect, color)
+            cantidad = self.documento.marcar_texto(indice, tipo, desde, hasta, color)
         except ErrorPDF as error:
             self._error(error)
             return None
@@ -1299,6 +1301,7 @@ class VistaDocumento(ctk.CTkFrame):
         mini_y = self.miniaturas.yview()[0]
 
         self._total = self.documento.total_paginas
+        self.marcado.invalidar()  # las páginas pudieron cambiar de orden o de giro
         self._tam_pts = [self.documento.tamano_pagina(i) for i in range(self._total)]
         self._etiqueta_total.configure(text=f"/ {self._total}")
 
@@ -1477,7 +1480,18 @@ class VistaDocumento(ctk.CTkFrame):
             self._error(error)
             return
         self.seleccion.deseleccionar()  # el objeto seleccionado puede haber desaparecido
-        self._recargar_paginas()  # deshacer puede cambiar cuántas páginas hay y su orden
+        afectadas = self.documento.paginas_afectadas
+        if (
+            afectadas is not None  # solo cambiaron anotaciones, no la estructura
+            and not self._en_organizador
+            and self.documento.total_paginas == self._total
+        ):
+            # Camino rápido: se redibujan solo las páginas que cambiaron, no todas.
+            for indice in afectadas:
+                if indice < self._total:
+                    self._refrescar_pagina(indice)
+        else:
+            self._recargar_paginas()  # deshacer puede cambiar cuántas páginas hay y su orden
         self.actualizar_historial()
 
     def actualizar_historial(self) -> None:

@@ -125,14 +125,25 @@ def objeto_en(pagina, x, y):
     return mejor
 
 
-def dibujos_en(pagina, x, y, radio=0.0):
-    """Dibujos de TmPDF que toca un círculo centrado en (x, y), en puntos visibles."""
-    encontrados = []
+def dibujos_de_pagina(pagina):
+    """Todos los dibujos de TmPDF de la página, ya convertidos a ObjetoPDF (página como se ve)."""
+    lista = []
     for anotacion in pagina.annots():
-        tipo = dibujo.tipo_de(anotacion)
-        if tipo is None:
+        if dibujo.tipo_de(anotacion) is None:
             continue
         objeto = _a_objeto(pagina, anotacion)
+        if objeto is not None:
+            lista.append(objeto)
+    return lista
+
+
+def dibujos_tocados(lista, x, y, radio=0.0):
+    """De una lista de `dibujos_de_pagina`, los que toca un círculo centrado en (x, y).
+
+    Solo hace cuentas con números: no lee el PDF, así que sirve para llamarla muchas veces.
+    """
+    encontrados = []
+    for objeto in lista:
         x0, y0, x1, y1 = objeto.rect
         if x < x0 - radio or x > x1 + radio or y < y0 - radio or y > y1 + radio:
             continue
@@ -140,6 +151,11 @@ def dibujos_en(pagina, x, y, radio=0.0):
         if dibujo.distancia((x, y), objeto.contorno) <= margen:
             encontrados.append(objeto)
     return encontrados
+
+
+def dibujos_en(pagina, x, y, radio=0.0):
+    """Dibujos de TmPDF que toca un círculo centrado en (x, y), en puntos visibles."""
+    return dibujos_tocados(dibujos_de_pagina(pagina), x, y, radio)
 
 
 def leer_texto(pagina, xref):
@@ -227,3 +243,22 @@ def objeto_por_xref(pagina, xref):
 def borrar_objeto(pagina, xref):
     """Quita el objeto de la página."""
     pagina.delete_annot(_buscar(pagina, xref))
+
+
+def borrar_varios(pagina, xrefs):
+    """Quita varios objetos de la página en una sola pasada. Devuelve cuántos borró.
+
+    Buscar cada uno por separado recorría todas las anotaciones una vez por objeto
+    (lentísimo con muchos trazos). Los que ya no existen se ignoran.
+    """
+    pendientes = set(xrefs)
+    borrados = 0
+    anotacion = pagina.first_annot
+    while anotacion and pendientes:
+        if anotacion.xref in pendientes:
+            pendientes.discard(anotacion.xref)
+            borrados += 1
+            anotacion = pagina.delete_annot(anotacion)  # devuelve la siguiente anotación
+        else:
+            anotacion = anotacion.next
+    return borrados

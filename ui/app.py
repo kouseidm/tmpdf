@@ -110,7 +110,7 @@ class App(ctk.CTk):
             # Letras blancas en modo oscuro, negras en modo claro
             nombre = "logo_horizontal_oscuro.png" if tema.MODO == "dark" else "logo_horizontal.png"
             imagen = Image.open(ruta_recurso("assets", nombre)).convert("RGBA")
-            ancho = 170
+            ancho = 120
             alto = round(ancho * imagen.height / imagen.width)
             self._logo_barra = ctk.CTkImage(
                 light_image=imagen, dark_image=imagen, size=(ancho, alto)
