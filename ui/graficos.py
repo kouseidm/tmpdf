@@ -297,6 +297,13 @@ def _comprimir(p):
     p.linea([(4, 12), (20, 12)])
 
 
+def _imprimir(p):
+    # impresora: hoja que sale arriba, cuerpo con esquinas cortadas y hoja que sale abajo
+    p.linea([(6, 9), (6, 3), (18, 3), (18, 9)])
+    p.linea([(6, 18), (4, 18), (2, 16), (2, 11), (4, 9), (20, 9), (22, 11), (22, 16), (20, 18), (18, 18)])
+    p.rectangulo(6, 14, 18, 21, 1)
+
+
 _ICONOS = {
     "imagen": _imagen,
     "blanco": _blanco,
@@ -306,6 +313,7 @@ _ICONOS = {
     "dividir": _dividir,
     "convertir": _convertir,
     "comprimir": _comprimir,
+    "imprimir": _imprimir,
     "rotar": _rotar,
     "guardar": _guardar,
     "guardar_como": _guardar_como,

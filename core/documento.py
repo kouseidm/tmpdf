@@ -110,6 +110,10 @@ class DocumentoPDF:
         except Exception as error:
             raise ErrorPDF("No se pudo preparar el cambio en el documento.") from error
 
+    def exportar_bytes(self) -> bytes:
+        """Copia del PDF tal como está ahora (con los cambios sin guardar), por ejemplo para imprimirlo."""
+        return self._instantanea()
+
     def _cargar(self, datos: bytes) -> None:
         """Reemplaza el PDF en memoria por la copia `datos`. Si falla, no se cambia nada."""
         nuevo = fitz.open(stream=datos, filetype="pdf")

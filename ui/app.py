@@ -5,11 +5,13 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+from core import imprimir as impresion
 from core.documento import DocumentoPDF, ErrorPDF
 from ui import graficos, tema
 from ui.comprimir_pdf import VistaComprimir
 from ui.convertir_pdf import VistaConvertir
 from ui.dividir_pdf import VistaDividir
+from ui.imprimir_dialogo import DialogoImprimir
 from ui.inicio import ZonaInicio
 from ui.unir_pdfs import VistaUnir
 from ui.vista_documento import VistaDocumento
@@ -24,10 +26,11 @@ BOTONES = (
     ("organizar", "Organizar", "organizar"),
     ("guardar", "Guardar", "guardar"),
     ("guardar_como", "Guardar como", "guardar_como"),
+    ("imprimir", "Imprimir", "imprimir"),
 )
 
 # Botones que solo tienen sentido con un PDF abierto.
-NECESITAN_PDF = {"organizar", "guardar", "guardar_como"}
+NECESITAN_PDF = {"organizar", "guardar", "guardar_como", "imprimir"}
 
 TITULO = "TMPDF"
 
@@ -47,6 +50,7 @@ class App(ctk.CTk):
         self.vista_dividir = None  # pantalla de dividir PDF (solo existe mientras está abierta)
         self.vista_convertir = None  # pantalla de convertir a PDF (solo existe mientras está abierta)
         self.vista_comprimir = None  # pantalla de comprimir PDF (solo existe mientras está abierta)
+        self._dialogo_imprimir = None  # ventana de imprimir (solo existe mientras está abierta)
         self._botones = {}
         self._iconos = {}
 
@@ -60,6 +64,7 @@ class App(ctk.CTk):
         self.bind("<Control-o>", lambda _evento: self.abrir_pdf())
         self.bind("<Control-s>", lambda _evento: self.guardar())
         self.bind("<Control-S>", lambda _evento: self.guardar_como())  # Ctrl + Shift + S
+        self.bind("<Control-p>", lambda _evento: self.imprimir())
         self.bind("<Control-z>", self._atajo_deshacer)
         self.bind("<Control-y>", self._atajo_rehacer)
         self.bind("<Control-Z>", self._atajo_rehacer)  # Ctrl + Shift + Z
@@ -92,6 +97,7 @@ class App(ctk.CTk):
             "organizar": self.organizar_paginas,
             "guardar": self.guardar,
             "guardar_como": self.guardar_como,
+            "imprimir": self.imprimir,
         }
 
         for clave, texto, icono in BOTONES:
@@ -412,6 +418,21 @@ class App(ctk.CTk):
         self._actualizar_titulo()
         return True
 
+    def imprimir(self) -> None:
+        """Abre la ventana de imprimir con el PDF abierto (incluye los cambios sin guardar)."""
+        if self.documento is None or self.vista is None or self._dialogo_imprimir is not None:
+            return
+        if not impresion.disponible():
+            messagebox.showinfo(TITULO, "Imprimir solo está disponible en Windows.", parent=self)
+            return
+        self._confirmar_escritura()
+        self._dialogo_imprimir = DialogoImprimir(
+            self, self.documento, self.vista.pagina_actual(), self._dialogo_imprimir_cerrado
+        )
+
+    def _dialogo_imprimir_cerrado(self) -> None:
+        self._dialogo_imprimir = None
+
     def organizar_paginas(self) -> None:
         """Cambia entre el visor y la pestaña de organizar páginas."""
         if self.vista is not None:
@@ -469,6 +490,9 @@ class App(ctk.CTk):
         )
 
     def _al_salir(self) -> None:
+        if self._dialogo_imprimir is not None and self._dialogo_imprimir.ocupada:
+            messagebox.showinfo(TITULO, "Espera a que termine de enviarse a la impresora.", parent=self)
+            return
         if self.vista_unir is not None and self.vista_unir.ocupada:
             salir = messagebox.askyesno(
                 TITULO,
@@ -507,6 +531,8 @@ class App(ctk.CTk):
         self._quitar_dividir()
         self._quitar_convertir()
         self._quitar_comprimir()
+        if self._dialogo_imprimir is not None:
+            self._dialogo_imprimir.destroy()
         self._cerrar_vista()
         self.destroy()
 

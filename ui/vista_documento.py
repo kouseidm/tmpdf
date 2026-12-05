@@ -496,6 +496,10 @@ class VistaDocumento(ctk.CTkFrame):
         """Cambia el nombre que se ve en la barra (por ejemplo después de Guardar como)."""
         self._etiqueta_nombre.configure(text=self._abreviar(nombre))
 
+    def pagina_actual(self) -> int:
+        """Índice (desde 0) de la página que se está viendo."""
+        return self.paginas.pagina_actual()
+
     # ------------------------------------------------------------ diseño
 
     def _boton(self, padre, texto, comando, ancho):
