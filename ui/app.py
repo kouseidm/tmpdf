@@ -107,8 +107,8 @@ class App(ctk.CTk):
         Si falla, devuelve None y se muestra el texto TMPDF como antes.
         """
         try:
-            # Letras blancas en modo oscuro, negras en modo claro
-            nombre = "logo_horizontal_oscuro.png" if tema.MODO == "dark" else "logo_horizontal.png"
+            # La barra lateral es oscura en los dos modos: siempre letras blancas
+            nombre = "logo_horizontal_oscuro.png"
             imagen = Image.open(ruta_recurso("assets", nombre)).convert("RGBA")
             ancho = 120
             alto = round(ancho * imagen.height / imagen.width)
@@ -121,17 +121,17 @@ class App(ctk.CTk):
             return None
 
     def _crear_barra_lateral(self) -> None:
-        barra = ctk.CTkFrame(self, width=220, corner_radius=0, fg_color=tema.BARRA)
+        barra = ctk.CTkFrame(self, width=220, corner_radius=0, fg_color=tema.BARRA_LATERAL)
         barra.grid(row=0, column=0, sticky="nsew")
         barra.pack_propagate(False)
 
-        linea = ctk.CTkFrame(self, width=1, corner_radius=0, fg_color=tema.LINEA)
+        linea = ctk.CTkFrame(self, width=1, corner_radius=0, fg_color=tema.BARRA_LATERAL_LINEA)
         linea.grid(row=0, column=1, sticky="ns")
 
         logo = self._cargar_logo_barra()
         ctk.CTkLabel(
             barra, text="" if logo else TITULO, image=logo,
-            font=ctk.CTkFont(size=24, weight="bold"), text_color=tema.TEXTO,
+            font=ctk.CTkFont(size=24, weight="bold"), text_color=tema.BARRA_TEXTO,
         ).pack(padx=20, pady=(22, 16))
 
         acciones = {
@@ -147,8 +147,8 @@ class App(ctk.CTk):
         }
 
         for clave, texto, icono in BOTONES:
-            normal = graficos.crear_icono(icono, 20, graficos.COLOR_ICONO)
-            apagado = graficos.crear_icono(icono, 20, graficos.COLOR_ICONO_DESACTIVADO)
+            normal = graficos.crear_icono(icono, 20, tema.BARRA_TEXTO)
+            apagado = graficos.crear_icono(icono, 20, tema.BARRA_TEXTO_DESACTIVADO)
             self._iconos[clave] = (normal, apagado)
 
             boton = ctk.CTkButton(
@@ -157,17 +157,17 @@ class App(ctk.CTk):
                 image=normal,
                 compound="left",
                 command=acciones[clave],
-                height=38,
+                height=40,
                 corner_radius=8,
-                border_width=1,
-                border_color=tema.BOTON_BORDE,
-                fg_color=tema.BOTON,
-                hover_color=tema.BOTON_HOVER,
-                text_color=tema.TEXTO,
-                text_color_disabled=tema.TEXTO_DESACTIVADO,
+                anchor="w",
+                border_width=0,
+                fg_color="transparent",
+                hover_color=tema.BARRA_HOVER,
+                text_color=tema.BARRA_TEXTO,
+                text_color_disabled=tema.BARRA_TEXTO_DESACTIVADO,
                 font=ctk.CTkFont(size=14),
             )
-            boton.pack(padx=20, pady=6, fill="x")
+            boton.pack(padx=14, pady=3, fill="x")
             self._botones[clave] = boton
 
         # Botón para cambiar entre modo claro y oscuro (abajo del todo)
@@ -175,16 +175,17 @@ class App(ctk.CTk):
         ctk.CTkButton(
             barra,
             text="Modo claro" if oscuro else "Modo oscuro",
-            image=graficos.crear_icono("sol" if oscuro else "luna", 18, graficos.COLOR_ICONO),
+            image=graficos.crear_icono("sol" if oscuro else "luna", 18, tema.BARRA_TEXTO_SUAVE),
             compound="left",
+            anchor="w",
             command=self.cambiar_modo,
-            height=32,
+            height=34,
             corner_radius=8,
             fg_color="transparent",
-            hover_color=tema.BOTON_HOVER,
-            text_color=tema.TEXTO_SUAVE,
+            hover_color=tema.BARRA_HOVER,
+            text_color=tema.BARRA_TEXTO_SUAVE,
             font=ctk.CTkFont(size=13),
-        ).pack(side="bottom", padx=20, pady=(0, 14), fill="x")
+        ).pack(side="bottom", padx=14, pady=(0, 14), fill="x")
 
     def cambiar_modo(self) -> None:
         """Cambia entre modo claro y oscuro al instante, sin cerrar el PDF abierto."""
@@ -279,7 +280,7 @@ class App(ctk.CTk):
         self.zona = ZonaInicio(
             self.panel, self.abrir_pdf, self._abrir_reciente, self._quitar_reciente
         )
-        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self._mostrar_zona()
 
     # ---------------------------------------------------------- acciones
 
@@ -336,15 +337,26 @@ class App(ctk.CTk):
         ajustes.quitar_reciente(ruta)
 
     def _mostrar_zona(self) -> None:
-        """Vuelve a mostrar la pantalla de inicio con la lista de recientes actualizada."""
+        """Muestra la pantalla de inicio (a todo el panel) con la lista de recientes actualizada."""
+        # En el inicio el panel ocupa todo el espacio, sin marco ni márgenes
+        self.panel.grid_configure(padx=0, pady=0)
+        self.panel.configure(corner_radius=0, border_width=0, fg_color=tema.INICIO_FONDO)
         self.zona.refrescar()
-        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self.zona.place(x=0, y=0, relwidth=1, relheight=1)
+
+    def _ocultar_zona(self) -> None:
+        """Oculta el inicio y devuelve al panel su marco de siempre (para el visor y las herramientas)."""
+        self.zona.place_forget()
+        self.panel.grid_configure(padx=40, pady=40)
+        self.panel.configure(
+            corner_radius=14, border_width=1, border_color=tema.LINEA, fg_color=tema.PANEL
+        )
 
     def _mostrar_documento(self, documento) -> None:
         """Pone `documento` en el visor (también se usa al cambiar de modo claro/oscuro)."""
         self.documento = documento
         self.documento.al_cambiar_estado = self._al_cambiar_estado
-        self.zona.place_forget()
+        self._ocultar_zona()
         self.vista = VistaDocumento(
             self.panel, documento, documento.nombre, self.cerrar_pdf
         )
@@ -374,7 +386,7 @@ class App(ctk.CTk):
         self._quitar_convertir()
         self._quitar_comprimir()
         self._cerrar_vista()
-        self.zona.place_forget()
+        self._ocultar_zona()
         self.vista_unir = VistaUnir(self.panel, self.cerrar_unir, self._abrir_ruta)
         self.vista_unir.pack(fill="both", expand=True, padx=12, pady=12)
         self._resaltar_boton("unir", True)
@@ -418,7 +430,7 @@ class App(ctk.CTk):
         self._quitar_convertir()
         self._quitar_comprimir()
         self._cerrar_vista()
-        self.zona.place_forget()
+        self._ocultar_zona()
         self.vista_dividir = VistaDividir(self.panel, self.cerrar_dividir, self._abrir_ruta, ruta)
         self.vista_dividir.pack(fill="both", expand=True, padx=12, pady=12)
         self._resaltar_boton("dividir", True)
@@ -461,7 +473,7 @@ class App(ctk.CTk):
         self._quitar_dividir()
         self._quitar_comprimir()
         self._cerrar_vista()
-        self.zona.place_forget()
+        self._ocultar_zona()
         self.vista_convertir = VistaConvertir(self.panel, self.cerrar_convertir, self._abrir_ruta)
         self.vista_convertir.pack(fill="both", expand=True, padx=12, pady=12)
         self._resaltar_boton("convertir", True)
@@ -505,7 +517,7 @@ class App(ctk.CTk):
         self._quitar_dividir()
         self._quitar_convertir()
         self._cerrar_vista()
-        self.zona.place_forget()
+        self._ocultar_zona()
         self.vista_comprimir = VistaComprimir(self.panel, self.cerrar_comprimir, self._abrir_ruta, ruta)
         self.vista_comprimir.pack(fill="both", expand=True, padx=12, pady=12)
         self._resaltar_boton("comprimir", True)
@@ -610,8 +622,7 @@ class App(ctk.CTk):
 
     def _resaltar_boton(self, clave: str, activo: bool) -> None:
         self._botones[clave].configure(
-            fg_color=tema.ACENTO_SUAVE if activo else tema.BOTON,
-            border_color=tema.ACENTO if activo else tema.BOTON_BORDE,
+            fg_color=tema.BARRA_ACTIVO if activo else "transparent",
         )
 
     def deshacer(self) -> None:
