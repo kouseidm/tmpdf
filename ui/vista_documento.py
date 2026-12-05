@@ -512,8 +512,18 @@ class VistaDocumento(ctk.CTkFrame):
     def restaurar_estado(self, estado: dict, intentos: int = 15) -> None:
         """Vuelve al zoom y la página guardados (espera a que el visor tenga su tamaño)."""
         try:
+            if not self.winfo_exists():
+                return
             if not self._listo and intentos > 0:
-                self.after(100, lambda: self.restaurar_estado(estado, intentos - 1))
+                previo = self._trabajos.pop("restaurar_estado", None)
+                if previo is not None:
+                    try:
+                        self.after_cancel(previo)
+                    except Exception:
+                        pass
+                self._trabajos["restaurar_estado"] = self.after(
+                    100, lambda: self.restaurar_estado(estado, intentos - 1)
+                )
                 return
             self._aplicar_zoom(estado["zoom"], ajuste=estado["ajuste"])
             self.ir_a_pagina(estado["pagina"])

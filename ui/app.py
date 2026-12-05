@@ -57,6 +57,7 @@ class App(ctk.CTk):
         self._dialogo_imprimir = None  # ventana de imprimir (solo existe mientras está abierta)
         self._botones = {}
         self._iconos = {}
+        self._cambiando_modo = False  # evita doble clic en el botón de modo
 
         self.grid_columnconfigure(2, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -195,6 +196,21 @@ class App(ctk.CTk):
         if self._dialogo_imprimir is not None:
             messagebox.showinfo(TITULO, "Cierra la ventana de imprimir antes de cambiar el modo.", parent=self)
             return
+        if self._cambiando_modo:
+            return
+        self._cambiando_modo = True
+        # Se espera un momento: el botón todavía está terminando su animación de clic
+        # y si se destruye antes, Tk muestra «bad window path name».
+        self.after(300, self._reconstruir_modo)
+
+    def _reconstruir_modo(self) -> None:
+        """Parte 2 de cambiar_modo: guarda el ajuste y vuelve a construir la interfaz."""
+        try:
+            self._aplicar_modo_contrario()
+        finally:
+            self._cambiando_modo = False
+
+    def _aplicar_modo_contrario(self) -> None:
         self._confirmar_escritura()  # un texto a medio escribir se coloca antes de reconstruir
 
         nuevo = "light" if tema.MODO == "dark" else "dark"
@@ -228,6 +244,9 @@ class App(ctk.CTk):
             self.vista = None
 
         # Se activan los colores nuevos y se vuelve a construir la interfaz
+        # CustomTkinter recuerda qué widget tenía el foco y se lo devuelve 1 ms después.
+        # Ese widget (el botón pulsado) se destruye abajo, así que se pasa el foco a la ventana.
+        self.focus_set()
         tema.aplicar(nuevo)
         ctk.set_appearance_mode(nuevo)
         self.configure(fg_color=tema.FONDO)

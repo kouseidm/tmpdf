@@ -614,6 +614,12 @@ class CuadriculaPaginas(tk.Canvas):
             except tk.TclError:
                 pass
         self._trabajos.clear()
+        try:
+            if getattr(self, "_visor", None) is not None:
+                self._visor.destroy()
+                self._visor = None
+        except tk.TclError:
+            pass
 
 
 class OrganizadorPaginas(ctk.CTkFrame):
