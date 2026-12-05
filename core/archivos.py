@@ -1,10 +1,14 @@
-"""Escritura segura de archivos en disco.
+"""Archivos en disco: escritura segura, tiempo relativo y «mostrar en el explorador».
 
-No importa nada de ui/. Lo usan el guardado del documento y la unión de PDF.
+No importa nada de ui/. Lo usan el guardado del documento, la unión de PDF
+y la lista de archivos recientes de la pantalla de inicio.
 """
 import os
+import subprocess
+import sys
 import tempfile
 import time
+from datetime import datetime
 
 from core.errores import ErrorPDF
 
@@ -49,3 +53,65 @@ def _reemplazar(origen: str, destino: str) -> None:
             if intento == 4:
                 raise
             time.sleep(0.25)
+
+
+MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+
+def texto_tiempo(fecha_iso: str, ahora: datetime | None = None) -> str:
+    """Tiempo transcurrido desde `fecha_iso`: "Hace 2 horas", "Ayer", "Hace 3 días"...
+
+    Pasadas unas 4 semanas devuelve la fecha ("12 nov 2026"). Si la fecha no es
+    válida devuelve "" (sin errores).
+    """
+    try:
+        antes = datetime.fromisoformat(fecha_iso)
+    except (ValueError, TypeError):
+        return ""
+    ahora = ahora or datetime.now()
+    if antes.tzinfo is not None:  # por si alguna vez se guardó con zona horaria
+        antes = antes.replace(tzinfo=None)
+
+    segundos = (ahora - antes).total_seconds()
+    if segundos < 60:  # también cubre relojes cambiados hacia atrás
+        return "Hace un momento"
+    if segundos < 3600:
+        minutos = int(segundos // 60)
+        return f"Hace {minutos} min"
+    if segundos < 86400:
+        horas = int(segundos // 3600)
+        return "Hace 1 hora" if horas == 1 else f"Hace {horas} horas"
+
+    dias = (ahora.date() - antes.date()).days
+    if dias <= 1:
+        return "Ayer"
+    if dias < 7:
+        return f"Hace {dias} días"
+    if dias < 14:
+        return "Hace 1 semana"
+    if dias < 28:
+        return f"Hace {dias // 7} semanas"
+    dia = antes.date()
+    return f"{dia.day} {MESES[dia.month - 1]} {dia.year}"
+
+
+def mostrar_en_explorador(ruta: str) -> None:
+    """Abre el explorador de archivos con `ruta` seleccionada (o su carpeta).
+
+    Lanza OSError si ni el archivo ni su carpeta existen.
+    """
+    ruta = os.path.normpath(os.path.abspath(ruta))
+    existe = os.path.exists(ruta)
+    carpeta = ruta if os.path.isdir(ruta) else os.path.dirname(ruta)
+    if not existe and not os.path.isdir(carpeta):
+        raise OSError("La carpeta del archivo ya no existe.")
+
+    if sys.platform == "win32":
+        if existe:
+            subprocess.Popen(f'explorer /select,"{ruta}"')  # resalta el archivo
+        else:
+            os.startfile(carpeta)  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", ruta] if existe else ["open", carpeta])
+    else:
+        subprocess.Popen(["xdg-open", carpeta])
