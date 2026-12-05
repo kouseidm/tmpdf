@@ -280,6 +280,14 @@ def _orden_az(p):
     p.linea([(12.5, 14), (18, 14), (12.5, 21), (18, 21)])
 
 
+def _convertir(p):
+    # dos flechas en sentidos opuestos: convertir de un formato a otro
+    p.linea([(4, 8), (19, 8)])
+    p.linea([(15, 4), (19, 8), (15, 12)])
+    p.linea([(20, 16), (5, 16)])
+    p.linea([(9, 12), (5, 16), (9, 20)])
+
+
 _ICONOS = {
     "imagen": _imagen,
     "blanco": _blanco,
@@ -287,6 +295,7 @@ _ICONOS = {
     "carpeta": _carpeta,
     "unir": _unir,
     "dividir": _dividir,
+    "convertir": _convertir,
     "rotar": _rotar,
     "guardar": _guardar,
     "guardar_como": _guardar_como,
