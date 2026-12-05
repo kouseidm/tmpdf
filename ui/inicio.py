@@ -1,6 +1,8 @@
 import customtkinter as ctk
+from PIL import Image
 
 from ui import graficos, tema
+from ui.recursos import ruta_recurso
 
 
 class ZonaInicio(ctk.CTkFrame):
@@ -29,11 +31,7 @@ class ZonaInicio(ctk.CTkFrame):
         )
         self._borde.place(x=0, y=0)
 
-        self._icono = ctk.CTkLabel(
-            self,
-            text="",
-            image=graficos.crear_icono("archivo_mas", 56, tema.ICONO_ZONA, grosor=1.6),
-        )
+        self._icono = ctk.CTkLabel(self, text="", image=self._cargar_logo())
         self._icono.place(relx=0.5, rely=0.32, anchor="center")
 
         self._titulo = ctk.CTkLabel(
@@ -59,3 +57,12 @@ class ZonaInicio(ctk.CTkFrame):
                 widget.configure(cursor="hand2")
             except Exception:
                 pass  # el cursor es solo un detalle visual
+
+    @staticmethod
+    def _cargar_logo():
+        """Carga el logotipo de assets/logo.png; si falla, usa el icono dibujado."""
+        try:
+            logo = Image.open(ruta_recurso("assets", "logo.png")).convert("RGBA")
+            return ctk.CTkImage(light_image=logo, dark_image=logo, size=(84, 84))
+        except Exception:
+            return graficos.crear_icono("archivo_mas", 56, tema.ICONO_ZONA, grosor=1.6)

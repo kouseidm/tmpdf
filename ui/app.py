@@ -13,6 +13,7 @@ from ui.convertir_pdf import VistaConvertir
 from ui.dividir_pdf import VistaDividir
 from ui.imprimir_dialogo import DialogoImprimir
 from ui.inicio import ZonaInicio
+from ui.recursos import ruta_recurso
 from ui.unir_pdfs import VistaUnir
 from ui.vista_documento import VistaDocumento
 
@@ -43,6 +44,7 @@ class App(ctk.CTk):
         self.title(TITULO)
         self.geometry("1100x700")
         self.minsize(1000, 560)
+        self._poner_icono_ventana()
 
         self.documento = None
         self.vista = None
@@ -70,6 +72,29 @@ class App(ctk.CTk):
         self.bind("<Control-Z>", self._atajo_rehacer)  # Ctrl + Shift + Z
         self.protocol("WM_DELETE_WINDOW", self._al_salir)
         self.report_callback_exception = self._error_inesperado
+
+    def _poner_icono_ventana(self) -> None:
+        """Pone el logotipo como icono de la ventana y de la barra de tareas."""
+        try:
+            import ctypes
+
+            # Sin esto Windows agrupa la app con python.exe y muestra su icono
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("tmpdf.app")
+        except Exception:
+            pass  # solo existe en Windows
+        ruta = ruta_recurso("assets", "icono.ico")
+        try:
+            self.iconbitmap(ruta)
+            # CustomTkinter pone su icono por defecto a los 200 ms; lo reemplazamos después
+            self.after(300, lambda: self._reintentar_icono(ruta))
+        except Exception:
+            pass  # el icono es solo un detalle visual
+
+    def _reintentar_icono(self, ruta: str) -> None:
+        try:
+            self.iconbitmap(ruta)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ diseño
 
