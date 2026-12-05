@@ -7,6 +7,7 @@ import customtkinter as ctk
 
 from core.documento import DocumentoPDF, ErrorPDF
 from ui import graficos, tema
+from ui.comprimir_pdf import VistaComprimir
 from ui.convertir_pdf import VistaConvertir
 from ui.dividir_pdf import VistaDividir
 from ui.inicio import ZonaInicio
@@ -19,6 +20,7 @@ BOTONES = (
     ("unir", "Unir", "unir"),
     ("dividir", "Dividir", "dividir"),
     ("convertir", "Convertir", "convertir"),
+    ("comprimir", "Comprimir", "comprimir"),
     ("organizar", "Organizar", "organizar"),
     ("guardar", "Guardar", "guardar"),
     ("guardar_como", "Guardar como", "guardar_como"),
@@ -44,6 +46,7 @@ class App(ctk.CTk):
         self.vista_unir = None  # pantalla de unir PDF (solo existe mientras está abierta)
         self.vista_dividir = None  # pantalla de dividir PDF (solo existe mientras está abierta)
         self.vista_convertir = None  # pantalla de convertir a PDF (solo existe mientras está abierta)
+        self.vista_comprimir = None  # pantalla de comprimir PDF (solo existe mientras está abierta)
         self._botones = {}
         self._iconos = {}
 
@@ -85,6 +88,7 @@ class App(ctk.CTk):
             "unir": self.abrir_unir,
             "dividir": self.abrir_dividir,
             "convertir": self.abrir_convertir,
+            "comprimir": self.abrir_comprimir,
             "organizar": self.organizar_paginas,
             "guardar": self.guardar,
             "guardar_como": self.guardar_como,
@@ -130,7 +134,10 @@ class App(ctk.CTk):
     # ---------------------------------------------------------- acciones
 
     def abrir_pdf(self) -> None:
-        if self._unir_ocupado() or self._dividir_ocupado() or self._convertir_ocupado():
+        if (
+            self._unir_ocupado() or self._dividir_ocupado()
+            or self._convertir_ocupado() or self._comprimir_ocupado()
+        ):
             return
         ruta = filedialog.askopenfilename(
             parent=self,
@@ -161,6 +168,7 @@ class App(ctk.CTk):
         self._quitar_unir()
         self._quitar_dividir()
         self._quitar_convertir()
+        self._quitar_comprimir()
         self._cerrar_vista()
         self.documento = documento
         self.documento.al_cambiar_estado = self._al_cambiar_estado
@@ -183,12 +191,16 @@ class App(ctk.CTk):
 
     def abrir_unir(self) -> None:
         """Muestra la pantalla de unir PDF (si hay un PDF abierto, se cierra antes)."""
-        if self.vista_unir is not None or self._dividir_ocupado() or self._convertir_ocupado():
+        if (
+            self.vista_unir is not None or self._dividir_ocupado()
+            or self._convertir_ocupado() or self._comprimir_ocupado()
+        ):
             return
         if not self._confirmar_cambios():
             return
         self._quitar_dividir()
         self._quitar_convertir()
+        self._quitar_comprimir()
         self._cerrar_vista()
         self.zona.place_forget()
         self.vista_unir = VistaUnir(self.panel, self.cerrar_unir, self._abrir_ruta)
@@ -222,13 +234,17 @@ class App(ctk.CTk):
 
     def abrir_dividir(self) -> None:
         """Muestra la pantalla de dividir PDF. Si hay un PDF abierto, se cierra y se usa para dividir."""
-        if self.vista_dividir is not None or self._unir_ocupado() or self._convertir_ocupado():
+        if (
+            self.vista_dividir is not None or self._unir_ocupado()
+            or self._convertir_ocupado() or self._comprimir_ocupado()
+        ):
             return
         if not self._confirmar_cambios():
             return
         ruta = self.documento.ruta if self.documento is not None else None
         self._quitar_unir()
         self._quitar_convertir()
+        self._quitar_comprimir()
         self._cerrar_vista()
         self.zona.place_forget()
         self.vista_dividir = VistaDividir(self.panel, self.cerrar_dividir, self._abrir_ruta, ruta)
@@ -262,12 +278,16 @@ class App(ctk.CTk):
 
     def abrir_convertir(self) -> None:
         """Muestra la pantalla de convertir a PDF (si hay un PDF abierto, se cierra antes)."""
-        if self.vista_convertir is not None or self._unir_ocupado() or self._dividir_ocupado():
+        if (
+            self.vista_convertir is not None or self._unir_ocupado()
+            or self._dividir_ocupado() or self._comprimir_ocupado()
+        ):
             return
         if not self._confirmar_cambios():
             return
         self._quitar_unir()
         self._quitar_dividir()
+        self._quitar_comprimir()
         self._cerrar_vista()
         self.zona.place_forget()
         self.vista_convertir = VistaConvertir(self.panel, self.cerrar_convertir, self._abrir_ruta)
@@ -296,6 +316,50 @@ class App(ctk.CTk):
         """True (y avisa) si la pantalla de convertir está creando los PDF."""
         if self.vista_convertir is not None and self.vista_convertir.ocupada:
             messagebox.showinfo(TITULO, "Espera a que termine de convertir los archivos.", parent=self)
+            return True
+        return False
+
+    def abrir_comprimir(self) -> None:
+        """Muestra la pantalla de comprimir PDF. Si hay un PDF abierto, se cierra y se usa para comprimir."""
+        if (
+            self.vista_comprimir is not None or self._unir_ocupado()
+            or self._dividir_ocupado() or self._convertir_ocupado()
+        ):
+            return
+        if not self._confirmar_cambios():
+            return
+        ruta = self.documento.ruta if self.documento is not None else None
+        self._quitar_unir()
+        self._quitar_dividir()
+        self._quitar_convertir()
+        self._cerrar_vista()
+        self.zona.place_forget()
+        self.vista_comprimir = VistaComprimir(self.panel, self.cerrar_comprimir, self._abrir_ruta, ruta)
+        self.vista_comprimir.pack(fill="both", expand=True, padx=12, pady=12)
+        self._resaltar_boton("comprimir", True)
+        self._actualizar_botones()
+        self._actualizar_titulo()
+
+    def cerrar_comprimir(self) -> None:
+        """Sale de la pantalla de comprimir y vuelve al inicio."""
+        if self.vista_comprimir is None or self.vista_comprimir.ocupada:
+            return
+        self._quitar_comprimir()
+        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self._actualizar_botones()
+        self._actualizar_titulo()
+
+    def _quitar_comprimir(self) -> None:
+        """Destruye la pantalla de comprimir (sin mostrar nada en su lugar)."""
+        if self.vista_comprimir is not None:
+            self.vista_comprimir.destroy()
+            self.vista_comprimir = None
+            self._resaltar_boton("comprimir", False)
+
+    def _comprimir_ocupado(self) -> bool:
+        """True (y avisa) si la pantalla de comprimir está trabajando en un PDF."""
+        if self.vista_comprimir is not None and self.vista_comprimir.ocupada:
+            messagebox.showinfo(TITULO, "Espera a que termine de comprimir el PDF.", parent=self)
             return True
         return False
 
@@ -429,11 +493,20 @@ class App(ctk.CTk):
             )
             if not salir:
                 return
+        if self.vista_comprimir is not None and self.vista_comprimir.ocupada:
+            salir = messagebox.askyesno(
+                TITULO,
+                "Se está comprimiendo un PDF. Si sales ahora, el archivo nuevo no se creará.\n\n¿Quieres salir?",
+                parent=self,
+            )
+            if not salir:
+                return
         if not self._confirmar_cambios():
             return
         self._quitar_unir()
         self._quitar_dividir()
         self._quitar_convertir()
+        self._quitar_comprimir()
         self._cerrar_vista()
         self.destroy()
 
@@ -480,6 +553,8 @@ class App(ctk.CTk):
                 self.title(f"{TITULO} - Dividir PDF")
             elif self.vista_convertir is not None:
                 self.title(f"{TITULO} - Convertir a PDF")
+            elif self.vista_comprimir is not None:
+                self.title(f"{TITULO} - Comprimir PDF")
             else:
                 self.title(TITULO)
             return

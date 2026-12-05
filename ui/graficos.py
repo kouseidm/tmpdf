@@ -288,6 +288,15 @@ def _convertir(p):
     p.linea([(9, 12), (5, 16), (9, 20)])
 
 
+def _comprimir(p):
+    # dos flechas que se juntan hacia una línea central: reducir el peso
+    p.linea([(12, 3), (12, 9)])
+    p.linea([(9, 6), (12, 9), (15, 6)])
+    p.linea([(12, 21), (12, 15)])
+    p.linea([(9, 18), (12, 15), (15, 18)])
+    p.linea([(4, 12), (20, 12)])
+
+
 _ICONOS = {
     "imagen": _imagen,
     "blanco": _blanco,
@@ -296,6 +305,7 @@ _ICONOS = {
     "unir": _unir,
     "dividir": _dividir,
     "convertir": _convertir,
+    "comprimir": _comprimir,
     "rotar": _rotar,
     "guardar": _guardar,
     "guardar_como": _guardar_como,
