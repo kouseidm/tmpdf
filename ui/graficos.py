@@ -6,7 +6,7 @@ archivos de disco, y funciona igual dentro del .exe.
 import math
 
 import customtkinter as ctk
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from ui import tema
 
@@ -328,6 +328,29 @@ def _imprimir(p):
     p.rectangulo(6, 14, 18, 21, 1)
 
 
+def _reloj(p):
+    p.circulo(12, 12, 9)
+    p.linea([(12, 6.5), (12, 12), (15.8, 14.2)])
+
+
+def _puntos(p):
+    # tres puntos horizontales (menú «⋯»)
+    r = 1.7 * p.u
+    for cx in (5, 12, 19):
+        x, y = cx * p.u, 12 * p.u
+        p.d.ellipse([x - r, y - r, x + r, y + r], fill=p.color)
+
+
+def _flecha_derecha(p):
+    p.linea([(4, 12), (20, 12)])
+    p.flecha(20, 12, 0, largo=6)
+
+
+def _flecha_izquierda(p):
+    p.linea([(20, 12), (4, 12)])
+    p.flecha(4, 12, math.pi, largo=6)
+
+
 _ICONOS = {
     "imagen": _imagen,
     "blanco": _blanco,
@@ -366,7 +389,51 @@ _ICONOS = {
     "orden_az": _orden_az,
     "luna": _luna,
     "sol": _sol,
+    "reloj": _reloj,
+    "puntos": _puntos,
+    "flecha_derecha": _flecha_derecha,
+    "flecha_izquierda": _flecha_izquierda,
 }
+
+
+def _fuente_negrita(tam_px):
+    """Fuente en negrita para la etiqueta «PDF» (si no hay ninguna, usa la de Pillow)."""
+    for nombre in ("segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"):
+        try:
+            return ImageFont.truetype(nombre, max(1, int(tam_px)))
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def imagen_icono_pdf(tam=44, color=None, color_texto="#FFFFFF", grosor=1.7):
+    """Icono de documento PDF: hoja con esquina doblada y una etiqueta «PDF».
+
+    `color` pinta la hoja y la etiqueta; `color_texto` es el de las letras
+    (conviene que sea el fondo de la tarjeta donde se coloca).
+    """
+    p = _Pincel(tam, color or tema.ICONO, grosor)
+    u = p.u
+    # hoja (arriba y abajo de la etiqueta) y esquina doblada
+    p.linea([(5, 12.5), (5, 4.5), (7, 2.5), (14, 2.5), (19, 7.5), (19, 12.5)])
+    p.linea([(14, 2.5), (14, 7.5), (19, 7.5)])
+    p.linea([(5, 19.5), (5, 20), (6.5, 21.5), (17.5, 21.5), (19, 20), (19, 19.5)])
+    # etiqueta con las letras PDF
+    p.d.rounded_rectangle([2 * u, 12 * u, 22 * u, 19.5 * u], radius=1.8 * u, fill=p.color)
+    fuente = _fuente_negrita(5.4 * u)
+    caja = p.d.textbbox((0, 0), "PDF", font=fuente)
+    ancho, alto = caja[2] - caja[0], caja[3] - caja[1]
+    p.d.text(
+        (12 * u - ancho / 2 - caja[0], 15.75 * u - alto / 2 - caja[1]),
+        "PDF", font=fuente, fill=color_texto,
+    )
+    return p.img
+
+
+def crear_icono_pdf(tam=44, color=None, color_texto="#FFFFFF"):
+    """Icono PDF listo para un widget de CustomTkinter."""
+    img = imagen_icono_pdf(tam, color, color_texto)
+    return ctk.CTkImage(light_image=img, size=(tam, tam))
 
 
 def imagen_icono(nombre, tam=20, color=None, grosor=2.0):

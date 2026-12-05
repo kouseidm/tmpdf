@@ -40,6 +40,19 @@ CLARO = {
     "AYUDA_FONDO": "#1F2937",   # globo de ayuda de los botones
     "AYUDA_TEXTO": "#FFFFFF",
 
+    # Barra lateral (siempre oscura, también en modo claro) y pantalla de inicio
+    "BARRA_LATERAL": "#1C1C1E",
+    "BARRA_LATERAL_LINEA": "#2C2C2F",
+    "BARRA_TEXTO": "#F0F0F2",
+    "BARRA_TEXTO_SUAVE": "#A8A8AD",
+    "BARRA_TEXTO_DESACTIVADO": "#66666B",
+    "BARRA_HOVER": "#2C2C2F",
+    "BARRA_ACTIVO": "#3A3A3D",
+    "INICIO_FONDO": "#F7F7F8",
+    "TARJETA_INICIO": "#FFFFFF",
+    "TARJETA_INICIO_BORDE": "#E4E4E8",
+    "TARJETA_INICIO_HOVER": "#F0F0F3",
+
     # Pantalla de unir PDF
     "ACENTO_FUERTE": "#2563EB",        # botón principal (hover)
     "ACENTO_DESACTIVADO": "#BFD3F8",   # botón principal sin poder usarse
@@ -101,6 +114,19 @@ OSCURO = {
     "MINIATURAS_FONDO": "#242426",
     "AYUDA_FONDO": "#F0F0F2",
     "AYUDA_TEXTO": "#242426",
+
+    # Barra lateral (siempre oscura) y pantalla de inicio
+    "BARRA_LATERAL": "#161618",
+    "BARRA_LATERAL_LINEA": "#262628",
+    "BARRA_TEXTO": "#F0F0F2",
+    "BARRA_TEXTO_SUAVE": "#A8A8AD",
+    "BARRA_TEXTO_DESACTIVADO": "#66666B",
+    "BARRA_HOVER": "#28282B",
+    "BARRA_ACTIVO": "#38383B",
+    "INICIO_FONDO": "#202022",
+    "TARJETA_INICIO": "#2B2B2D",
+    "TARJETA_INICIO_BORDE": "#3C3C3F",
+    "TARJETA_INICIO_HOVER": "#343437",
 
     "ACENTO_FUERTE": "#666669",
     "ACENTO_DESACTIVADO": "#48484A",
