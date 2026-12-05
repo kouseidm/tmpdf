@@ -266,7 +266,7 @@ class TableroPaginas(tk.Canvas):
                 )
             imagen = self._pil[i]
             if apagada:
-                imagen = Image.blend(imagen, Image.new("RGB", imagen.size, "white"), 0.6)
+                imagen = Image.blend(imagen, Image.new("RGB", imagen.size, tema.PAGINA_APAGADA), 0.6)
             self._fotos[clave] = ImageTk.PhotoImage(imagen)
         return self._fotos[clave]
 

@@ -62,7 +62,8 @@ class ZonaInicio(ctk.CTkFrame):
     def _cargar_logo():
         """Carga el logotipo de assets/logo.png; si falla, usa el icono dibujado."""
         try:
-            logo = Image.open(ruta_recurso("assets", "logo.png")).convert("RGBA")
+            nombre = "logo_oscuro.png" if tema.MODO == "dark" else "logo.png"  # blanco en modo oscuro
+            logo = Image.open(ruta_recurso("assets", nombre)).convert("RGBA")
             return ctk.CTkImage(light_image=logo, dark_image=logo, size=(84, 84))
         except Exception:
             return graficos.crear_icono("archivo_mas", 56, tema.ICONO_ZONA, grosor=1.6)

@@ -6,6 +6,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image
 
+from core import ajustes
 from core import imprimir as impresion
 from core.documento import DocumentoPDF, ErrorPDF
 from ui import graficos, tema
@@ -44,7 +45,7 @@ class App(ctk.CTk):
         super().__init__(fg_color=tema.FONDO)
         self.title(TITULO)
         self.geometry("1100x700")
-        self.minsize(1000, 560)
+        self.minsize(1000, 620)
         self._poner_icono_ventana()
 
         self.documento = None
@@ -105,14 +106,13 @@ class App(ctk.CTk):
         Si falla, devuelve None y se muestra el texto TMPDF como antes.
         """
         try:
-            claro = Image.open(ruta_recurso("assets", "logo_horizontal.png"))
-            oscuro = Image.open(ruta_recurso("assets", "logo_horizontal_oscuro.png"))
-            # CustomTkinter exige que ambas versiones midan lo mismo
-            oscuro = oscuro.resize(claro.size, Image.LANCZOS)
-            ancho = 120
-            alto = round(ancho * claro.height / claro.width)
+            # Letras blancas en modo oscuro, negras en modo claro
+            nombre = "logo_horizontal_oscuro.png" if tema.MODO == "dark" else "logo_horizontal.png"
+            imagen = Image.open(ruta_recurso("assets", nombre)).convert("RGBA")
+            ancho = 170
+            alto = round(ancho * imagen.height / imagen.width)
             self._logo_barra = ctk.CTkImage(
-                light_image=claro, dark_image=oscuro, size=(ancho, alto)
+                light_image=imagen, dark_image=imagen, size=(ancho, alto)
             )
             return self._logo_barra
         except Exception:
@@ -169,6 +169,84 @@ class App(ctk.CTk):
             boton.pack(padx=20, pady=6, fill="x")
             self._botones[clave] = boton
 
+        # Botón para cambiar entre modo claro y oscuro (abajo del todo)
+        oscuro = tema.MODO == "dark"
+        ctk.CTkButton(
+            barra,
+            text="Modo claro" if oscuro else "Modo oscuro",
+            image=graficos.crear_icono("sol" if oscuro else "luna", 18, graficos.COLOR_ICONO),
+            compound="left",
+            command=self.cambiar_modo,
+            height=32,
+            corner_radius=8,
+            fg_color="transparent",
+            hover_color=tema.BOTON_HOVER,
+            text_color=tema.TEXTO_SUAVE,
+            font=ctk.CTkFont(size=13),
+        ).pack(side="bottom", padx=20, pady=(0, 14), fill="x")
+
+    def cambiar_modo(self) -> None:
+        """Cambia entre modo claro y oscuro al instante, sin cerrar el PDF abierto."""
+        if (
+            self._unir_ocupado() or self._dividir_ocupado()
+            or self._convertir_ocupado() or self._comprimir_ocupado()
+        ):
+            return
+        if self._dialogo_imprimir is not None:
+            messagebox.showinfo(TITULO, "Cierra la ventana de imprimir antes de cambiar el modo.", parent=self)
+            return
+        self._confirmar_escritura()  # un texto a medio escribir se coloca antes de reconstruir
+
+        nuevo = "light" if tema.MODO == "dark" else "dark"
+        try:
+            ajustes.guardar_modo(nuevo)
+        except Exception as error:
+            messagebox.showwarning(
+                TITULO,
+                f"No se pudo guardar el ajuste (el cambio solo durará hasta cerrar TmPDF):\n\n{error}",
+                parent=self,
+            )
+
+        # Se recuerda qué había abierto para volver a mostrarlo después
+        herramienta = None
+        for nombre, vista in (
+            ("unir", self.vista_unir), ("dividir", self.vista_dividir),
+            ("convertir", self.vista_convertir), ("comprimir", self.vista_comprimir),
+        ):
+            if vista is not None:
+                herramienta = nombre
+        documento = self.documento
+        estado = self.vista.guardar_estado() if self.vista is not None else None
+
+        # Se quitan las pantallas (el PDF NO se cierra: sigue con sus cambios sin guardar)
+        self._quitar_unir()
+        self._quitar_dividir()
+        self._quitar_convertir()
+        self._quitar_comprimir()
+        if self.vista is not None:
+            self.vista.destroy()
+            self.vista = None
+
+        # Se activan los colores nuevos y se vuelve a construir la interfaz
+        tema.aplicar(nuevo)
+        ctk.set_appearance_mode(nuevo)
+        self.configure(fg_color=tema.FONDO)
+        for widget in self.winfo_children():
+            widget.destroy()
+        self._botones = {}
+        self._iconos = {}
+        self._crear_barra_lateral()
+        self._crear_panel_central()
+
+        if documento is not None:
+            self._mostrar_documento(documento)
+            if estado is not None:
+                self.vista.restaurar_estado(estado)
+        elif herramienta is not None:
+            getattr(self, f"abrir_{herramienta}")()
+        self._actualizar_botones()
+        self._actualizar_titulo()
+
     def _crear_panel_central(self) -> None:
         self.panel = ctk.CTkFrame(
             self,
@@ -221,6 +299,10 @@ class App(ctk.CTk):
         self._quitar_convertir()
         self._quitar_comprimir()
         self._cerrar_vista()
+        self._mostrar_documento(documento)
+
+    def _mostrar_documento(self, documento) -> None:
+        """Pone `documento` en el visor (también se usa al cambiar de modo claro/oscuro)."""
         self.documento = documento
         self.documento.al_cambiar_estado = self._al_cambiar_estado
         self.zona.place_forget()

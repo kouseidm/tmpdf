@@ -283,7 +283,7 @@ class VistaDividir(ctk.CTkFrame):
         ).pack(fill="x")
         self._entrada_rangos = ctk.CTkEntry(
             bloque, height=38, corner_radius=8, border_color=tema.BOTON_BORDE,
-            fg_color=tema.BLANCO, text_color=tema.TEXTO,
+            fg_color=tema.CAMPO, text_color=tema.TEXTO,
             placeholder_text="Ejemplo: 1-3, 5, 8-10", font=ctk.CTkFont(size=14),
         )
         self._entrada_rangos.pack(fill="x", pady=(4, 0))
@@ -319,7 +319,7 @@ class VistaDividir(ctk.CTkFrame):
         ctk.CTkButton(fila, text="−", command=lambda: self._cambiar_cantidad(-1), **estilo).pack(side="left")
         self._entrada_cada = ctk.CTkEntry(
             fila, width=64, height=38, corner_radius=8, border_color=tema.BOTON_BORDE,
-            fg_color=tema.BLANCO, text_color=tema.TEXTO, justify="center", font=ctk.CTkFont(size=15),
+            fg_color=tema.CAMPO, text_color=tema.TEXTO, justify="center", font=ctk.CTkFont(size=15),
         )
         self._entrada_cada.insert(0, "1")
         self._entrada_cada.pack(side="left", padx=6)

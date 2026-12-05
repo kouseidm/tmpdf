@@ -34,8 +34,6 @@ UMBRAL = 6           # píxeles para que cuente como arrastre
 BORDE_SCROLL = 40    # cerca del borde, la cuadrícula se desplaza sola al arrastrar
 RESERVA_MAX = 160    # miniaturas que se guardan en memoria
 
-ROJO = "#DC2626"
-ROJO_SUAVE = "#FEE2E2"
 TOPE_AMPLIAR = 3.0   # zoom máximo de la ventana de ampliar
 
 # (clave, icono, ayuda) en el orden en que se ven, de izquierda a derecha
@@ -431,13 +429,13 @@ class CuadriculaPaginas(tk.Canvas):
                 apagado = clave == "eliminar" and solo_una
                 encima = clave == boton_activo and not apagado
                 if apagado:
-                    fondo, color = "#F3F4F6", graficos.COLOR_ICONO_DESACTIVADO
+                    fondo, color = tema.BOTON_APAGADO, graficos.COLOR_ICONO_DESACTIVADO
                 elif encima and clave == "eliminar":
-                    fondo, color = ROJO_SUAVE, ROJO
+                    fondo, color = tema.PELIGRO_SUAVE, tema.PELIGRO
                 elif encima:
-                    fondo, color = tema.ACENTO_SUAVE, tema.ACENTO
+                    fondo, color = tema.ACENTO_SUAVE, tema.ICONO_ACTIVO
                 else:
-                    fondo, color = "#FFFFFF", graficos.COLOR_ICONO
+                    fondo, color = tema.BOTON, graficos.COLOR_ICONO
                 r = BOTON / 2
                 self.create_oval(
                     cx - r, cy - r, cx + r, cy + r, fill=fondo,
@@ -452,11 +450,11 @@ class CuadriculaPaginas(tk.Canvas):
             r = BOTON_MAS / 2
             self.create_oval(
                 cx - r, cy - r, cx + r, cy + r,
-                fill=tema.ACENTO_SUAVE if sobre_mas else "#FFFFFF",
+                fill=tema.ACENTO_SUAVE if sobre_mas else tema.BOTON,
                 outline=tema.ACENTO if sobre_mas else tema.BOTON_BORDE,
                 width=2 if sobre_mas else 1, tags="overlay",
             )
-            color = tema.ACENTO if sobre_mas else graficos.COLOR_ICONO
+            color = tema.ICONO_ACTIVO if sobre_mas else graficos.COLOR_ICONO
             self.create_image(cx, cy, image=self._icono("pagina_mas", 20, color), tags="overlay")
             if sobre_mas:
                 ayuda = ("Añadir página en blanco", cx, cy - r - 6)
@@ -468,7 +466,7 @@ class CuadriculaPaginas(tk.Canvas):
     def _dibujar_ayuda(self, texto, cx, y_base) -> None:
         """Globo oscuro con el nombre del botón, centrado en cx y apoyado sobre y_base."""
         t = self.create_text(
-            cx, y_base - 12, text=texto, fill="#FFFFFF",
+            cx, y_base - 12, text=texto, fill=tema.AYUDA_TEXTO,
             font=("Segoe UI", 10, "bold"), tags="overlay",
         )
         x0, y0, x1, y1 = self.bbox(t)
@@ -483,7 +481,7 @@ class CuadriculaPaginas(tk.Canvas):
             self.move(t, desplazo, 0)
             x0, y0, x1, y1 = self.bbox(t)
         fondo = self._rect_redondeado(
-            x0 - 10, y0 - 6, x1 + 10, y1 + 6, 6, fill="#1F2937", outline="", tags="overlay"
+            x0 - 10, y0 - 6, x1 + 10, y1 + 6, 6, fill=tema.AYUDA_FONDO, outline="", tags="overlay"
         )
         self.tag_lower(fondo, t)
 

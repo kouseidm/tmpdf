@@ -8,10 +8,19 @@ import math
 import customtkinter as ctk
 from PIL import Image, ImageDraw
 
+from ui import tema
+
 ESCALA = 4
 
-COLOR_ICONO = "#1F2937"
-COLOR_ICONO_DESACTIVADO = "#B5BAC4"
+
+
+def __getattr__(nombre):
+    """graficos.COLOR_ICONO siempre devuelve el color del modo activo (claro u oscuro)."""
+    if nombre == "COLOR_ICONO":
+        return tema.ICONO
+    if nombre == "COLOR_ICONO_DESACTIVADO":
+        return tema.ICONO_DESACTIVADO
+    raise AttributeError(nombre)
 
 
 
@@ -231,6 +240,21 @@ def _blanco(p):
     p.linea([(15, 9), (9, 15)])
 
 
+def _luna(p):
+    # media luna: modo oscuro
+    p.arco(16.5, 7.5, 6.36, 45, 225)
+    p.arco(12, 12, 9, 0, 270)
+
+
+def _sol(p):
+    # circulo con rayos: modo claro
+    p.circulo(12, 12, 4)
+    for i in range(8):
+        a = math.radians(i * 45)
+        p.linea([(12 + 7.2 * math.cos(a), 12 + 7.2 * math.sin(a)),
+                 (12 + 9.6 * math.cos(a), 12 + 9.6 * math.sin(a))])
+
+
 def _lupa(p):
     p.circulo(10.5, 10.5, 6.5)
     p.linea([(15.5, 15.5), (20, 20)])
@@ -340,17 +364,19 @@ _ICONOS = {
     "mas": _mas,
     "cerrar": _cerrar,
     "orden_az": _orden_az,
+    "luna": _luna,
+    "sol": _sol,
 }
 
 
-def imagen_icono(nombre, tam=20, color=COLOR_ICONO, grosor=2.0):
+def imagen_icono(nombre, tam=20, color=None, grosor=2.0):
     """Devuelve el icono como imagen de Pillow (con transparencia)."""
-    pincel = _Pincel(tam, color, grosor)
+    pincel = _Pincel(tam, color or tema.ICONO, grosor)
     _ICONOS[nombre](pincel)
     return pincel.img
 
 
-def crear_icono(nombre, tam=20, color=COLOR_ICONO, grosor=2.0):
+def crear_icono(nombre, tam=20, color=None, grosor=2.0):
     """Devuelve el icono listo para usar en un widget de CustomTkinter."""
     img = imagen_icono(nombre, tam, color, grosor)
     return ctk.CTkImage(light_image=img, size=(tam, tam))
@@ -385,8 +411,9 @@ def _camino_rect_redondeado(x0, y0, x1, y1, r, paso):
     return pts
 
 
-def borde_punteado(ancho, alto, radio=16, color="#B4BAC4", grosor=1.5, trazo=6, hueco=5):
+def borde_punteado(ancho, alto, radio=16, color=None, grosor=1.5, trazo=6, hueco=5):
     """Borde punteado con esquinas redondeadas (fondo transparente)."""
+    color = color or tema.BORDE_PUNTEADO
     s = ESCALA
     W, H = ancho * s, alto * s
     margen = grosor * s

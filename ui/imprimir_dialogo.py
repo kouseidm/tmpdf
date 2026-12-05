@@ -101,7 +101,7 @@ class DialogoImprimir(ctk.CTkToplevel):
             self._menu_impresora = ctk.CTkOptionMenu(
                 self._cuerpo, values=self._impresoras, variable=self._var_impresora,
                 height=36, dynamic_resizing=False, anchor="w", font=ctk.CTkFont(size=13),
-                fg_color=tema.BLANCO, button_color=tema.BOTON_BORDE, button_hover_color=tema.BORDE_PUNTEADO,
+                fg_color=tema.CAMPO, button_color=tema.BOTON_BORDE, button_hover_color=tema.BORDE_PUNTEADO,
                 text_color=tema.TEXTO, dropdown_font=ctk.CTkFont(size=13),
             )
             self._menu_impresora.pack(fill="x")
@@ -126,7 +126,7 @@ class DialogoImprimir(ctk.CTkToplevel):
             border_width_checked=5, width=80,
         ).pack(side="left")
         self._entrada_rango = ctk.CTkEntry(
-            fila, height=34, corner_radius=8, border_color=tema.BOTON_BORDE, fg_color=tema.BLANCO,
+            fila, height=34, corner_radius=8, border_color=tema.BOTON_BORDE, fg_color=tema.CAMPO,
             text_color=tema.TEXTO, placeholder_text="Ejemplo: 1-3, 5, 8-10", font=ctk.CTkFont(size=13),
         )
         self._entrada_rango.pack(side="left", fill="x", expand=True)
@@ -145,7 +145,7 @@ class DialogoImprimir(ctk.CTkToplevel):
         ctk.CTkButton(fila, text="−", command=lambda: self._cambiar_copias(-1), **estilo).pack(side="left")
         self._entrada_copias = ctk.CTkEntry(
             fila, width=64, height=34, corner_radius=8, border_color=tema.BOTON_BORDE,
-            fg_color=tema.BLANCO, text_color=tema.TEXTO, justify="center", font=ctk.CTkFont(size=14),
+            fg_color=tema.CAMPO, text_color=tema.TEXTO, justify="center", font=ctk.CTkFont(size=14),
         )
         self._entrada_copias.insert(0, "1")
         self._entrada_copias.pack(side="left", padx=6)

@@ -85,7 +85,7 @@ class _Tooltip:
         self._ventana = tk.Toplevel(self.widget)
         self._ventana.wm_overrideredirect(True)
         etiqueta = tk.Label(
-            self._ventana, text=self.texto, bg="#1F2937", fg="#FFFFFF",
+            self._ventana, text=self.texto, bg=tema.AYUDA_FONDO, fg=tema.AYUDA_TEXTO,
             padx=8, pady=4, font=("Segoe UI", 9),
         )
         etiqueta.pack()
@@ -499,6 +499,28 @@ class VistaDocumento(ctk.CTkFrame):
     def pagina_actual(self) -> int:
         """Índice (desde 0) de la página que se está viendo."""
         return self.paginas.pagina_actual()
+
+    def guardar_estado(self) -> dict:
+        """Zoom, página y pestaña actuales (para recrear el visor, por ejemplo al cambiar de modo)."""
+        return {
+            "zoom": self.zoom,
+            "ajuste": self._ajuste,
+            "pagina": self.pagina_actual(),
+            "organizador": self._en_organizador,
+        }
+
+    def restaurar_estado(self, estado: dict, intentos: int = 15) -> None:
+        """Vuelve al zoom y la página guardados (espera a que el visor tenga su tamaño)."""
+        try:
+            if not self._listo and intentos > 0:
+                self.after(100, lambda: self.restaurar_estado(estado, intentos - 1))
+                return
+            self._aplicar_zoom(estado["zoom"], ajuste=estado["ajuste"])
+            self.ir_a_pagina(estado["pagina"])
+            if estado["organizador"] and not self._en_organizador:
+                self._abrir_organizador()
+        except Exception:
+            pass  # si la ventana ya se cerró o algo falla, el visor queda en su estado inicial
 
     # ------------------------------------------------------------ diseño
 

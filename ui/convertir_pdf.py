@@ -26,12 +26,13 @@ TITULO = "TMPDF"
 REVISION_MS = 60  # cada cuánto se revisa lo que avisa el hilo
 
 # tipo -> (texto de la etiqueta, color fuerte, color suave)
-ETIQUETAS = {
-    "word": ("WORD", "#2563EB", "#DBEAFE"),
-    "ppt": ("PPT", "#EA580C", "#FFEDD5"),
-    "excel": ("EXCEL", "#16A34A", "#DCFCE7"),
-    "imagen": ("IMAGEN", "#7C3AED", "#EDE9FE"),
-}
+_NOMBRES_ETIQUETA = {"word": "WORD", "ppt": "PPT", "excel": "EXCEL", "imagen": "IMAGEN"}
+
+
+def _etiqueta(tipo):
+    """(texto, color fuerte, color suave) del tipo, según el modo activo."""
+    fuerte, suave = tema.ETIQUETAS[tipo]
+    return _NOMBRES_ETIQUETA[tipo], fuerte, suave
 TAMANOS = {"Igual a la imagen": "imagen", "Hoja A4": "a4"}
 
 
@@ -241,7 +242,7 @@ class VistaConvertir(ctk.CTkFrame):
         libre = not self._ocupado
         ultimo = len(self._archivos) - 1
         for i, (ruta, tipo) in enumerate(self._archivos):
-            texto, fuerte, suave = ETIQUETAS[tipo]
+            texto, fuerte, suave = _etiqueta(tipo)
             fila = ctk.CTkFrame(
                 self._lista, fg_color=tema.TARJETA, border_width=1,
                 border_color=tema.TARJETA_BORDE, corner_radius=10,
