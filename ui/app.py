@@ -276,7 +276,9 @@ class App(ctk.CTk):
         )
         self.panel.grid(row=0, column=2, sticky="nsew", padx=40, pady=40)
 
-        self.zona = ZonaInicio(self.panel, self.abrir_pdf)
+        self.zona = ZonaInicio(
+            self.panel, self.abrir_pdf, self._abrir_reciente, self._quitar_reciente
+        )
         self.zona.place(relx=0.5, rely=0.5, anchor="center")
 
     # ---------------------------------------------------------- acciones
@@ -319,6 +321,24 @@ class App(ctk.CTk):
         self._quitar_comprimir()
         self._cerrar_vista()
         self._mostrar_documento(documento)
+        ajustes.agregar_reciente(ruta)  # solo se registra si se abrió bien
+
+    def _abrir_reciente(self, ruta: str) -> None:
+        """Abre un PDF de la lista de recientes (mismo camino que "Abrir PDF")."""
+        if (
+            self._unir_ocupado() or self._dividir_ocupado()
+            or self._convertir_ocupado() or self._comprimir_ocupado()
+        ):
+            return
+        self._abrir_ruta(ruta)
+
+    def _quitar_reciente(self, ruta: str) -> None:
+        ajustes.quitar_reciente(ruta)
+
+    def _mostrar_zona(self) -> None:
+        """Vuelve a mostrar la pantalla de inicio con la lista de recientes actualizada."""
+        self.zona.refrescar()
+        self.zona.place(relx=0.5, rely=0.5, anchor="center")
 
     def _mostrar_documento(self, documento) -> None:
         """Pone `documento` en el visor (también se usa al cambiar de modo claro/oscuro)."""
@@ -337,7 +357,7 @@ class App(ctk.CTk):
         if not self._confirmar_cambios():
             return
         self._cerrar_vista()
-        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self._mostrar_zona()
         self._actualizar_botones()
         self._actualizar_titulo()
 
@@ -366,7 +386,7 @@ class App(ctk.CTk):
         if self.vista_unir is None or self.vista_unir.ocupada:
             return
         self._quitar_unir()
-        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self._mostrar_zona()
         self._actualizar_botones()
         self._actualizar_titulo()
 
@@ -410,7 +430,7 @@ class App(ctk.CTk):
         if self.vista_dividir is None or self.vista_dividir.ocupada:
             return
         self._quitar_dividir()
-        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self._mostrar_zona()
         self._actualizar_botones()
         self._actualizar_titulo()
 
@@ -453,7 +473,7 @@ class App(ctk.CTk):
         if self.vista_convertir is None or self.vista_convertir.ocupada:
             return
         self._quitar_convertir()
-        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self._mostrar_zona()
         self._actualizar_botones()
         self._actualizar_titulo()
 
@@ -497,7 +517,7 @@ class App(ctk.CTk):
         if self.vista_comprimir is None or self.vista_comprimir.ocupada:
             return
         self._quitar_comprimir()
-        self.zona.place(relx=0.5, rely=0.5, anchor="center")
+        self._mostrar_zona()
         self._actualizar_botones()
         self._actualizar_titulo()
 
