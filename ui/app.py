@@ -4,6 +4,7 @@ import traceback
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
+from PIL import Image
 
 from core import imprimir as impresion
 from core.documento import DocumentoPDF, ErrorPDF
@@ -98,6 +99,26 @@ class App(ctk.CTk):
 
     # ------------------------------------------------------------ diseño
 
+    def _cargar_logo_barra(self):
+        """Logotipo horizontal para la barra (versión clara y oscura).
+
+        Si falla, devuelve None y se muestra el texto TMPDF como antes.
+        """
+        try:
+            claro = Image.open(ruta_recurso("assets", "logo_horizontal.png"))
+            oscuro = Image.open(ruta_recurso("assets", "logo_horizontal_oscuro.png"))
+            # CustomTkinter exige que ambas versiones midan lo mismo
+            oscuro = oscuro.resize(claro.size, Image.LANCZOS)
+            ancho = 120
+            alto = round(ancho * claro.height / claro.width)
+            self._logo_barra = ctk.CTkImage(
+                light_image=claro, dark_image=oscuro, size=(ancho, alto)
+            )
+            return self._logo_barra
+        except Exception:
+            traceback.print_exc()  # se ve en la terminal de VS Code
+            return None
+
     def _crear_barra_lateral(self) -> None:
         barra = ctk.CTkFrame(self, width=220, corner_radius=0, fg_color=tema.BARRA)
         barra.grid(row=0, column=0, sticky="nsew")
@@ -106,12 +127,11 @@ class App(ctk.CTk):
         linea = ctk.CTkFrame(self, width=1, corner_radius=0, fg_color=tema.LINEA)
         linea.grid(row=0, column=1, sticky="ns")
 
+        logo = self._cargar_logo_barra()
         ctk.CTkLabel(
-            barra,
-            text=TITULO,
-            font=ctk.CTkFont(size=24, weight="bold"),
-            text_color=tema.TEXTO,
-        ).pack(padx=20, pady=(26, 18))
+            barra, text="" if logo else TITULO, image=logo,
+            font=ctk.CTkFont(size=24, weight="bold"), text_color=tema.TEXTO,
+        ).pack(padx=20, pady=(22, 16))
 
         acciones = {
             "abrir": self.abrir_pdf,
