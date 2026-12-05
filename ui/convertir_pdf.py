@@ -21,6 +21,7 @@ import customtkinter as ctk
 from core import convertir as nucleo
 from core.errores import ErrorPDF
 from ui import graficos, tema
+from ui.zona_vacia import ZonaVacia
 
 TITULO = "TMPDF"
 REVISION_MS = 60  # cada cuánto se revisa lo que avisa el hilo
@@ -114,6 +115,13 @@ class VistaConvertir(ctk.CTkFrame):
         self._lista = ctk.CTkScrollableFrame(marco, fg_color="transparent", corner_radius=10)
         self._lista.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
         self._lista.grid_columnconfigure(0, weight=1)
+
+        # Sin archivos: caja centrada (se crea después de la lista para quedar encima)
+        self._vacio = ZonaVacia(
+            marco, "Agrega archivos para convertirlos",
+            "Haz clic aquí o usa el botón Agregar archivos", self.agregar,
+            nota="Word, PowerPoint, Excel o imágenes",
+        )
 
     def _crear_panel_derecho(self) -> None:
         linea = ctk.CTkFrame(self, width=1, corner_radius=0, fg_color=tema.LINEA)
@@ -214,30 +222,9 @@ class VistaConvertir(ctk.CTkFrame):
             fila.destroy()
 
         if not self._archivos:
-            vacio = ctk.CTkFrame(self._lista, fg_color="transparent")
-            vacio.grid(row=0, column=0, pady=70)
-            icono = ctk.CTkLabel(
-                vacio, text="",
-                image=graficos.crear_icono("archivo_mas", 56, tema.ICONO_ZONA, grosor=1.6),
-            )
-            icono.pack()
-            titulo = ctk.CTkLabel(
-                vacio, text="Agrega archivos para convertirlos", font=ctk.CTkFont(size=16),
-                text_color=tema.TEXTO,
-            )
-            titulo.pack(pady=(10, 2))
-            detalle = ctk.CTkLabel(
-                vacio, text="Word, PowerPoint, Excel o imágenes", font=ctk.CTkFont(size=13),
-                text_color=tema.TEXTO_SUAVE,
-            )
-            detalle.pack()
-            for widget in (vacio, icono, titulo, detalle):
-                widget.bind("<Button-1>", lambda _evento: self.agregar())
-                try:
-                    widget.configure(cursor="hand2")
-                except Exception:
-                    pass  # el cursor es solo un detalle visual
+            self._vacio.place(relx=0.5, rely=0.5, anchor="center")
             return
+        self._vacio.place_forget()
 
         libre = not self._ocupado
         ultimo = len(self._archivos) - 1

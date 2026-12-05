@@ -351,6 +351,13 @@ def _flecha_izquierda(p):
     p.flecha(4, 12, math.pi, largo=6)
 
 
+def _casa(p):
+    # techo, paredes y puerta
+    p.linea([(3, 10.5), (12, 3), (21, 10.5)])
+    p.linea([(5, 9), (5, 21), (19, 21), (19, 9)])
+    p.linea([(9.5, 21), (9.5, 14), (14.5, 14), (14.5, 21)])
+
+
 _ICONOS = {
     "imagen": _imagen,
     "blanco": _blanco,
@@ -390,6 +397,7 @@ _ICONOS = {
     "luna": _luna,
     "sol": _sol,
     "reloj": _reloj,
+    "casa": _casa,
     "puntos": _puntos,
     "flecha_derecha": _flecha_derecha,
     "flecha_izquierda": _flecha_izquierda,

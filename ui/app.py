@@ -187,6 +187,43 @@ class App(ctk.CTk):
             font=ctk.CTkFont(size=13),
         ).pack(side="bottom", padx=14, pady=(0, 14), fill="x")
 
+        # Botón INICIO: justo encima del de modo claro / oscuro
+        ctk.CTkButton(
+            barra,
+            text="INICIO",
+            image=graficos.crear_icono("casa", 18, tema.BARRA_TEXTO_SUAVE),
+            compound="left",
+            anchor="w",
+            command=self.ir_a_inicio,
+            height=34,
+            corner_radius=8,
+            fg_color="transparent",
+            hover_color=tema.BARRA_HOVER,
+            text_color=tema.BARRA_TEXTO_SUAVE,
+            font=ctk.CTkFont(size=13),
+        ).pack(side="bottom", padx=14, pady=(0, 2), fill="x")
+
+    def ir_a_inicio(self) -> None:
+        """Vuelve a la pantalla de inicio (archivos recientes) desde el visor o una herramienta."""
+        if (
+            self._unir_ocupado() or self._dividir_ocupado()
+            or self._convertir_ocupado() or self._comprimir_ocupado()
+        ):
+            return
+        # Cada «cerrar» ya pregunta por cambios sin guardar y vuelve al inicio
+        if self.vista_unir is not None:
+            self.cerrar_unir()
+        elif self.vista_dividir is not None:
+            self.cerrar_dividir()
+        elif self.vista_convertir is not None:
+            self.cerrar_convertir()
+        elif self.vista_comprimir is not None:
+            self.cerrar_comprimir()
+        elif self.documento is not None:
+            self.cerrar_pdf()
+        else:
+            self.zona.refrescar()  # ya estás en el inicio: vuelve a la lista principal
+
     def cambiar_modo(self) -> None:
         """Cambia entre modo claro y oscuro al instante, sin cerrar el PDF abierto."""
         if (

@@ -17,7 +17,7 @@ from tkinter import font as tkfont
 
 from PIL import Image, ImageTk
 
-from ui import graficos, tema
+from ui import graficos, tema, zona_vacia
 
 # ---- medidas (en píxeles) ----
 ANCHO = 176          # ancho de cada tarjeta
@@ -259,28 +259,8 @@ class TableroPDF(tk.Canvas):
             self.create_line(qx - aspa, qy + aspa, qx + aspa, qy - aspa, fill=color, width=2, capstyle="round")
 
     def _dibujar_vacio(self) -> None:
-        ancho = max(self.winfo_width(), 1)
-        alto = max(self.winfo_height(), 1)
-        caja_w, caja_h = 420, 240
-        x0, y0 = (ancho - caja_w) / 2, (alto - caja_h) / 2
-        self._rect_redondeado(
-            x0, y0, x0 + caja_w, y0 + caja_h, 16,
-            fill=tema.ZONA, outline=tema.BORDE_PUNTEADO, width=2, dash=(6, 5),
-        )
-        if self._icono_vacio is None:
-            self._icono_vacio = ImageTk.PhotoImage(
-                graficos.imagen_icono("archivo_mas", 56, tema.ICONO_ZONA, grosor=1.6)
-                .resize((56, 56), Image.Resampling.LANCZOS)
-            )
-        centro = ancho / 2
-        self.create_image(centro, y0 + 72, image=self._icono_vacio)
-        self.create_text(
-            centro, y0 + 140, text="Agrega los PDF que quieres unir",
-            font=self._fuente_titulo, fill=tema.TEXTO,
-        )
-        self.create_text(
-            centro, y0 + 170, text="Haz clic aquí o usa el botón Agregar PDF",
-            font=self._fuente_detalle, fill=tema.TEXTO_SUAVE,
+        zona_vacia.dibujar_en_lienzo(
+            self, "Agrega los PDF que quieres unir", "Haz clic aquí o usa el botón Agregar PDF"
         )
 
     def _dibujar_arrastre(self) -> None:

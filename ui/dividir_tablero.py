@@ -18,7 +18,7 @@ from tkinter import font as tkfont
 from PIL import Image, ImageTk
 
 from core import dividir as nucleo
-from ui import graficos, tema
+from ui import graficos, tema, zona_vacia
 
 # ---- medidas (en píxeles) ----
 ANCHO = 148          # ancho de cada tarjeta
@@ -238,20 +238,8 @@ class TableroPaginas(tk.Canvas):
             self._dibujar_tarjeta(i)
 
     def _dibujar_vacio(self) -> None:
-        ancho, alto = max(self.winfo_width(), 1), max(self.winfo_height(), 1)
-        if self._icono_vacio is None:
-            imagen = graficos.imagen_icono("archivo_mas", 56, tema.ICONO_ZONA, grosor=1.6)
-            lado = self._m(56)
-            imagen = imagen.resize((lado, lado), Image.Resampling.LANCZOS)
-            self._icono_vacio = ImageTk.PhotoImage(imagen)
-        self.create_image(ancho / 2, alto / 2 - self._m(44), image=self._icono_vacio)
-        self.create_text(
-            ancho / 2, alto / 2 + self._m(6), text="Elige un PDF para dividirlo",
-            font=self._fuente_titulo, fill=tema.TEXTO,
-        )
-        self.create_text(
-            ancho / 2, alto / 2 + self._m(34), text="Haz clic aquí o usa el botón «Cambiar PDF»",
-            font=self._fuente_detalle, fill=tema.TEXTO_SUAVE,
+        zona_vacia.dibujar_en_lienzo(
+            self, "Elige un PDF para dividirlo", "Haz clic aquí o usa el botón «Cambiar PDF»"
         )
 
     def _foto(self, i: int, apagada: bool):

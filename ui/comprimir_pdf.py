@@ -17,6 +17,7 @@ import customtkinter as ctk
 from core import comprimir as nucleo
 from core.errores import ErrorPDF
 from ui import graficos, tema
+from ui.zona_vacia import ZonaVacia
 
 TITULO = "TMPDF"
 REVISION_MS = 60  # cada cuánto se revisa lo que avisa el hilo
@@ -133,16 +134,10 @@ class VistaComprimir(ctk.CTkFrame):
         marco.grid(row=1, column=0, sticky="nsew", padx=(4, 12), pady=(0, 4))
 
         # Sin PDF: invitación a elegir uno (se puede hacer clic).
-        self._vacio = ctk.CTkLabel(
-            marco, text="Elige un PDF para comprimirlo\nHaz clic aquí",
-            image=self._icono("archivo_mas", tema.ICONO_ZONA, 56), compound="top",
-            font=ctk.CTkFont(size=16), text_color=tema.TEXTO_SUAVE, justify="center",
+        self._vacio = ZonaVacia(
+            marco, "Elige un PDF para comprimirlo",
+            "Haz clic aquí o usa el botón «Cambiar PDF»", self.cambiar_pdf,
         )
-        self._vacio.bind("<Button-1>", lambda _evento: self.cambiar_pdf())
-        try:
-            self._vacio.configure(cursor="hand2")
-        except Exception:
-            pass
         self._vacio.place(relx=0.5, rely=0.5, anchor="center")
 
         # Con PDF: tarjeta con la miniatura y los datos.
