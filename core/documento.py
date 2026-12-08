@@ -22,7 +22,7 @@ except ImportError:  # pragma: no cover
 
 from PIL import Image
 
-from core import anotaciones, archivos, dibujo, imagenes, objetos, paginas
+from core import anotaciones, archivos, dibujo, enlaces, imagenes, objetos, paginas
 from core.errores import ErrorPDF  # se sigue pudiendo importar desde core.documento
 from core import texto as modulo_texto
 
@@ -220,6 +220,18 @@ class DocumentoPDF:
             return anotaciones.caracteres_visibles(self._doc[indice])
         except Exception:
             return []
+
+    def enlaces_pagina(self, indice: int) -> list:
+        try:
+            return enlaces.enlaces_visibles(self._doc[indice])
+        except Exception:
+            return []
+
+    def texto_de_rango(self, indice: int, desde: int, hasta: int) -> str:
+        try:
+            return anotaciones.texto_de_rango(self._abierto()[indice], desde, hasta)
+        except Exception as error:
+            raise ErrorPDF("No se pudo leer el texto seleccionado.") from error
 
     def marcar_texto(self, indice: int, tipo: str, desde: int, hasta: int, color: str) -> int:
         """Resalta, subraya o tacha las letras número `desde` a `hasta` de la página.

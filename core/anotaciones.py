@@ -96,6 +96,22 @@ def posicion_cursor(caracteres, x, y):
     return mejor + 1 if x > (c[0] + c[2]) / 2 else mejor
 
 
+def texto_de_rango(pagina, desde, hasta):
+    letras = list(_caracteres_pdf(pagina))
+    desde, hasta = sorted((desde, hasta))
+    desde, hasta = max(desde, 0), min(hasta, len(letras) - 1)
+    if desde > hasta:
+        return ""
+    lineas = []
+    ultima = None
+    for _rect, clave, letra in letras[desde:hasta + 1]:
+        if clave != ultima:
+            lineas.append([])
+            ultima = clave
+        lineas[-1].append(letra)
+    return "\n".join("".join(linea).strip() for linea in lineas)
+
+
 def lineas_de_seleccion(caracteres, desde, hasta):
     """Un rectángulo (x0, y0, x1, y1) por cada línea que toca la selección.
 
