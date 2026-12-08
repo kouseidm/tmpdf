@@ -6,6 +6,7 @@ cientos de páginas abre rápido y no consume mucha memoria.
 import bisect
 import os
 import tkinter as tk
+import webbrowser
 from collections import OrderedDict
 
 import customtkinter as ctk
@@ -20,6 +21,7 @@ from core.texto import COLORES_TEXTO, FAMILIAS, EstiloTexto
 from ui import graficos, tema
 from ui.herramienta_dibujo import HerramientaDibujo
 from ui.herramienta_insertar import HerramientaInsertar
+from ui.herramienta_lectura import HerramientaLectura
 from ui.herramienta_marcado import HerramientaMarcado
 from ui.herramienta_seleccion import HerramientaSeleccion
 from ui.herramienta_texto import HerramientaTexto
@@ -59,6 +61,7 @@ TAMANOS_TEXTO = (
     "6", "8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28",
     "32", "36", "48", "60", "72", "96", "120", "150", "200",
 )
+ANCHO_PANEL_MINIATURAS = 170
 RESERVA_MAX = 8    # páginas ya dibujadas que se guardan por si el usuario vuelve
 
 
@@ -404,6 +407,7 @@ class _ColumnaPaginas(tk.Canvas):
             if k not in self._items:
                 self._crear(k)
         self.tag_raise("seleccion")  # el recuadro de selección debe quedar sobre las páginas
+        self.tag_raise("seleccion_lectura")
 
     def marcar(self, i) -> None:
         """Resalta la página `i` (solo tiene efecto si hay color de resalte)."""
@@ -480,6 +484,7 @@ class VistaDocumento(ctk.CTkFrame):
         self._trabajos = {}
         self.organizador = None      # la pestaña de organizar páginas (se crea la primera vez que se abre)
         self._en_organizador = False
+        self._miniaturas_ocultas = False
         self.al_cambiar_organizador = None  # función(activo: bool); la ventana la usa para marcar su botón
 
         self.grid_columnconfigure(0, weight=1)
@@ -518,6 +523,7 @@ class VistaDocumento(ctk.CTkFrame):
             "ajuste": self._ajuste,
             "pagina": self.pagina_actual(),
             "organizador": self._en_organizador,
+            "miniaturas_ocultas": self._miniaturas_ocultas,
         }
 
     def restaurar_estado(self, estado: dict, intentos: int = 15) -> None:
@@ -538,6 +544,8 @@ class VistaDocumento(ctk.CTkFrame):
                 return
             self._aplicar_zoom(estado["zoom"], ajuste=estado["ajuste"])
             self.ir_a_pagina(estado["pagina"])
+            if estado.get("miniaturas_ocultas") and not self._miniaturas_ocultas:
+                self._alternar_miniaturas()
             if estado["organizador"] and not self._en_organizador:
                 self._abrir_organizador()
         except Exception:
@@ -625,9 +633,10 @@ class VistaDocumento(ctk.CTkFrame):
 
         # Miniaturas
         panel_mini = ctk.CTkFrame(
-            cuerpo, width=170, corner_radius=8, fg_color=tema.MINIATURAS_FONDO
+            cuerpo, width=ANCHO_PANEL_MINIATURAS, corner_radius=8, fg_color=tema.MINIATURAS_FONDO
         )
         panel_mini.grid(row=0, column=0, sticky="ns", padx=(0, 10))
+        self._panel_mini = panel_mini
         panel_mini.grid_propagate(False)
         panel_mini.grid_columnconfigure(0, weight=1)
         panel_mini.grid_rowconfigure(0, weight=1)
@@ -679,6 +688,7 @@ class VistaDocumento(ctk.CTkFrame):
         self.paginas.al_redimensionar = self._al_redimensionar
         self.paginas.al_zoom = self._paso_zoom
         self._enlazar_teclas()
+        self._crear_tirador_miniaturas(cuerpo)
 
         self.marcado = HerramientaMarcado(
             self.paginas,
@@ -730,6 +740,56 @@ class VistaDocumento(ctk.CTkFrame):
             self._rotar_imagen,
             self.paginas.tamano,
         )
+        self.lectura = HerramientaLectura(
+            self.paginas,
+            self.paginas.ubicar,
+            self.paginas.origen,
+            lambda: self.zoom * PX_POR_PUNTO,
+            self.documento.caracteres_pagina,
+            self.documento.texto_de_rango,
+            self._avisar_error,
+            self.documento.enlaces_pagina,
+            self._abrir_enlace,
+        )
+
+    def _crear_tirador_miniaturas(self, cuerpo) -> None:
+        self._iconos_tirador = {
+            "ocultar": graficos.crear_icono("chevron_izquierda", 14, graficos.COLOR_ICONO),
+            "mostrar": graficos.crear_icono("chevron_derecha", 14, graficos.COLOR_ICONO),
+        }
+        self._tirador_miniaturas = ctk.CTkButton(
+            cuerpo,
+            text="",
+            image=self._iconos_tirador["ocultar"],
+            command=self._alternar_miniaturas,
+            width=16,
+            height=46,
+            corner_radius=8,
+            border_width=1,
+            border_color=tema.LINEA,
+            fg_color=tema.MINIATURAS_FONDO,
+            hover_color=tema.BOTON_HOVER,
+        )
+        self._ayuda_tirador = _Tooltip(self._tirador_miniaturas, "Ocultar miniaturas")
+        self._ubicar_tirador_miniaturas()
+
+    def _ubicar_tirador_miniaturas(self) -> None:
+        if self._miniaturas_ocultas:
+            self._tirador_miniaturas.place(x=0, rely=0.5, anchor="w")
+        else:
+            self._tirador_miniaturas.place(x=ANCHO_PANEL_MINIATURAS, rely=0.5, anchor="w")
+
+    def _alternar_miniaturas(self) -> None:
+        self._miniaturas_ocultas = not self._miniaturas_ocultas
+        if self._miniaturas_ocultas:
+            self._panel_mini.grid_remove()
+        else:
+            self._panel_mini.grid()
+        oculto = self._miniaturas_ocultas
+        self._tirador_miniaturas.configure(image=self._iconos_tirador["mostrar" if oculto else "ocultar"])
+        self._ayuda_tirador.texto = "Mostrar miniaturas" if oculto else "Ocultar miniaturas"
+        self._ubicar_tirador_miniaturas()
+        self.paginas.focus_set()
 
     def _enlazar_teclas(self) -> None:
         p = self.paginas
@@ -921,6 +981,10 @@ class VistaDocumento(ctk.CTkFrame):
 
     def _actualizar_herramientas(self) -> None:
         activa = self._herramienta_activa()
+        if activa is None:
+            self.lectura.activar()
+        else:
+            self.lectura.desactivar()
         for tipo, boton in self._botones_herramienta.items():
             elegido = tipo == activa
             boton.configure(
@@ -998,6 +1062,7 @@ class VistaDocumento(ctk.CTkFrame):
         self.dibujo.desactivar()
         self.insertar.desactivar()
         self.seleccion.desactivar()
+        self.lectura.desactivar()
 
     def _desactivar_herramienta(self) -> None:
         self._apagar_herramientas()
@@ -1300,7 +1365,26 @@ class VistaDocumento(ctk.CTkFrame):
         messagebox.showerror("TMPDF", str(error), parent=self.winfo_toplevel())
         self._recargar_paginas()
 
+    def _avisar_error(self, error) -> None:
+        mensaje = str(error) if isinstance(error, ErrorPDF) else "No se pudo copiar el texto al portapapeles."
+        messagebox.showerror("TMPDF", mensaje, parent=self.winfo_toplevel())
+
+    def _abrir_enlace(self, enlace) -> None:
+        tipo, destino = enlace[4], enlace[5]
+        if tipo == "pagina":
+            self.ir_a_pagina(destino)
+            return
+        try:
+            abierto = webbrowser.open(destino)
+        except Exception:
+            abierto = False
+        if not abierto:
+            messagebox.showerror(
+                "TMPDF", "No se pudo abrir el enlace en el navegador.", parent=self.winfo_toplevel()
+            )
+
     def _redibujar_todo(self) -> None:
+        self.lectura.invalidar()
         self.paginas.refrescar_todo()
         self.miniaturas.refrescar_todo()
 
@@ -1313,6 +1397,7 @@ class VistaDocumento(ctk.CTkFrame):
 
         self._total = self.documento.total_paginas
         self.marcado.invalidar()  # las páginas pudieron cambiar de orden o de giro
+        self.lectura.invalidar()
         self._tam_pts = [self.documento.tamano_pagina(i) for i in range(self._total)]
         self._etiqueta_total.configure(text=f"/ {self._total}")
 
@@ -1519,6 +1604,7 @@ class VistaDocumento(ctk.CTkFrame):
             )
 
     def _refrescar_pagina(self, indice) -> None:
+        self.lectura.invalidar()
         self.paginas.refrescar(indice)
         self.miniaturas.refrescar(indice)
 
@@ -1682,11 +1768,13 @@ class VistaDocumento(ctk.CTkFrame):
         self.paginas.centrar_horizontal()
         self.paginas.terminar_cambio()
         self.seleccion.redibujar()
+        self.lectura.redibujar()
         self._actualizar_indicadores()
 
     def _al_redimensionar(self) -> None:
         self.confirmar_texto_pendiente()
         self.seleccion.redibujar()
+        self.lectura.redibujar()
         if self.paginas.winfo_width() < 60:
             return
         if not self._listo:

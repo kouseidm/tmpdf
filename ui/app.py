@@ -17,7 +17,7 @@ from ui.imprimir_dialogo import DialogoImprimir
 from ui.inicio import ZonaInicio
 from ui.recursos import ruta_recurso
 from ui.unir_pdfs import VistaUnir
-from ui.vista_documento import VistaDocumento
+from ui.vista_documento import VistaDocumento, _Tooltip
 
 # (clave, texto, icono)
 BOTONES = (
@@ -36,6 +36,18 @@ BOTONES = (
 NECESITAN_PDF = {"organizar", "guardar", "guardar_como", "imprimir"}
 
 TITULO = "TMPDF"
+ANCHO_BARRA = 220
+ANCHO_COMPACTO = 64
+
+
+class _AyudaCompacta(_Tooltip):
+    def __init__(self, widget, texto, activa) -> None:
+        super().__init__(widget, texto)
+        self._activa = activa
+
+    def _programar(self, _evento=None):
+        if self._activa():
+            super()._programar(_evento)
 
 
 class App(ctk.CTk):
@@ -58,12 +70,15 @@ class App(ctk.CTk):
         self._botones = {}
         self._iconos = {}
         self._cambiando_modo = False  # evita doble clic en el botón de modo
+        self._menu_compacto = False
+        self._tirador_menu = None
 
         self.grid_columnconfigure(2, weight=1)
         self.grid_rowconfigure(0, weight=1)
 
         self._crear_barra_lateral()
         self._crear_panel_central()
+        self._crear_tirador_menu()
         self._actualizar_botones()
 
         self.bind("<Control-o>", lambda _evento: self.abrir_pdf())
@@ -120,19 +135,34 @@ class App(ctk.CTk):
             traceback.print_exc()  # se ve en la terminal de VS Code
             return None
 
+    def _cargar_logo_compacto(self):
+        try:
+            imagen = Image.open(ruta_recurso("assets", "logo_oscuro.png")).convert("RGBA")
+            self._logo_compacto = ctk.CTkImage(light_image=imagen, dark_image=imagen, size=(34, 34))
+            return self._logo_compacto
+        except Exception:
+            traceback.print_exc()
+            return None
+
     def _crear_barra_lateral(self) -> None:
-        barra = ctk.CTkFrame(self, width=220, corner_radius=0, fg_color=tema.BARRA_LATERAL)
+        barra = ctk.CTkFrame(self, width=ANCHO_BARRA, corner_radius=0, fg_color=tema.BARRA_LATERAL)
         barra.grid(row=0, column=0, sticky="nsew")
         barra.pack_propagate(False)
 
         linea = ctk.CTkFrame(self, width=1, corner_radius=0, fg_color=tema.BARRA_LATERAL_LINEA)
         linea.grid(row=0, column=1, sticky="ns")
+        self._barra_lateral = barra
+        self._linea_lateral = linea
+        self._etiquetas_barra = []
 
         logo = self._cargar_logo_barra()
-        ctk.CTkLabel(
+        self._logo_completo = logo
+        self._logo_reducido = self._cargar_logo_compacto()
+        self._logo_etiqueta = ctk.CTkLabel(
             barra, text="" if logo else TITULO, image=logo,
             font=ctk.CTkFont(size=24, weight="bold"), text_color=tema.BARRA_TEXTO,
-        ).pack(padx=20, pady=(22, 16))
+        )
+        self._logo_etiqueta.pack(padx=14, pady=(22, 16))
 
         acciones = {
             "abrir": self.abrir_pdf,
@@ -169,12 +199,15 @@ class App(ctk.CTk):
             )
             boton.pack(padx=14, pady=3, fill="x")
             self._botones[clave] = boton
+            self._etiquetas_barra.append((boton, texto))
+            _AyudaCompacta(boton, texto, lambda: self._menu_compacto)
 
         # Botón para cambiar entre modo claro y oscuro (abajo del todo)
         oscuro = tema.MODO == "dark"
-        ctk.CTkButton(
+        texto_modo = "Modo claro" if oscuro else "Modo oscuro"
+        boton_modo = ctk.CTkButton(
             barra,
-            text="Modo claro" if oscuro else "Modo oscuro",
+            text=texto_modo,
             image=graficos.crear_icono("sol" if oscuro else "luna", 18, tema.BARRA_TEXTO_SUAVE),
             compound="left",
             anchor="w",
@@ -185,10 +218,13 @@ class App(ctk.CTk):
             hover_color=tema.BARRA_HOVER,
             text_color=tema.BARRA_TEXTO_SUAVE,
             font=ctk.CTkFont(size=13),
-        ).pack(side="bottom", padx=14, pady=(0, 14), fill="x")
+        )
+        boton_modo.pack(side="bottom", padx=14, pady=(0, 14), fill="x")
+        self._etiquetas_barra.append((boton_modo, texto_modo))
+        _AyudaCompacta(boton_modo, texto_modo, lambda: self._menu_compacto)
 
         # Botón INICIO: justo encima del de modo claro / oscuro
-        ctk.CTkButton(
+        boton_inicio = ctk.CTkButton(
             barra,
             text="INICIO",
             image=graficos.crear_icono("casa", 18, tema.BARRA_TEXTO_SUAVE),
@@ -201,7 +237,62 @@ class App(ctk.CTk):
             hover_color=tema.BARRA_HOVER,
             text_color=tema.BARRA_TEXTO_SUAVE,
             font=ctk.CTkFont(size=13),
-        ).pack(side="bottom", padx=14, pady=(0, 2), fill="x")
+        )
+        boton_inicio.pack(side="bottom", padx=14, pady=(0, 2), fill="x")
+        self._etiquetas_barra.append((boton_inicio, "INICIO"))
+        _AyudaCompacta(boton_inicio, "INICIO", lambda: self._menu_compacto)
+        self._aplicar_menu()
+
+    def _aplicar_menu(self) -> None:
+        compacto = self._menu_compacto
+        self._barra_lateral.configure(width=ANCHO_COMPACTO if compacto else ANCHO_BARRA)
+        if compacto and self._logo_reducido is not None:
+            self._logo_etiqueta.configure(image=self._logo_reducido, text="")
+        else:
+            self._logo_etiqueta.configure(
+                image=self._logo_completo, text="" if self._logo_completo else TITULO
+            )
+        for boton, texto in self._etiquetas_barra:
+            boton.configure(text="" if compacto else texto, anchor="center" if compacto else "w")
+
+    def _crear_tirador_menu(self) -> None:
+        self._iconos_tirador = {
+            "contraer": graficos.crear_icono("chevron_izquierda", 14, tema.BARRA_TEXTO_SUAVE),
+            "expandir": graficos.crear_icono("chevron_derecha", 14, tema.BARRA_TEXTO_SUAVE),
+        }
+        self._tirador_menu = ctk.CTkButton(
+            self,
+            text="",
+            image=self._iconos_tirador["contraer"],
+            command=self.alternar_menu,
+            width=16,
+            height=46,
+            corner_radius=8,
+            border_width=1,
+            border_color=tema.BARRA_LATERAL_LINEA,
+            fg_color=tema.BARRA_LATERAL,
+            hover_color=tema.BARRA_HOVER,
+        )
+        self._ayuda_tirador_menu = _Tooltip(self._tirador_menu, "Contraer menú")
+        self._ubicar_tirador_menu()
+
+    def _ubicar_tirador_menu(self) -> None:
+        if self._tirador_menu is None:
+            return
+        if self.vista is None:
+            self._tirador_menu.place_forget()
+            return
+        compacto = self._menu_compacto
+        self._tirador_menu.configure(image=self._iconos_tirador["expandir" if compacto else "contraer"])
+        self._ayuda_tirador_menu.texto = "Expandir menú" if compacto else "Contraer menú"
+        ancho = ANCHO_COMPACTO if compacto else ANCHO_BARRA
+        self._tirador_menu.place(x=ancho - 7, rely=0.5, anchor="w")
+        self._tirador_menu.lift()
+
+    def alternar_menu(self) -> None:
+        self._menu_compacto = not self._menu_compacto
+        self._aplicar_menu()
+        self._ubicar_tirador_menu()
 
     def ir_a_inicio(self) -> None:
         """Vuelve a la pantalla de inicio (archivos recientes) desde el visor o una herramienta."""
@@ -292,8 +383,10 @@ class App(ctk.CTk):
             widget.destroy()
         self._botones = {}
         self._iconos = {}
+        self._tirador_menu = None
         self._crear_barra_lateral()
         self._crear_panel_central()
+        self._crear_tirador_menu()
 
         if documento is not None:
             self._mostrar_documento(documento)
@@ -375,6 +468,10 @@ class App(ctk.CTk):
 
     def _mostrar_zona(self) -> None:
         """Muestra la pantalla de inicio (a todo el panel) con la lista de recientes actualizada."""
+        if self._menu_compacto:
+            self._menu_compacto = False
+            self._aplicar_menu()
+        self._ubicar_tirador_menu()
         # En el inicio el panel ocupa todo el espacio, sin marco ni márgenes
         self.panel.grid_configure(padx=0, pady=0)
         self.panel.configure(corner_radius=0, border_width=0, fg_color=tema.INICIO_FONDO)
@@ -399,6 +496,7 @@ class App(ctk.CTk):
         )
         self.vista.pack(fill="both", expand=True, padx=12, pady=12)
         self.vista.al_cambiar_organizador = self._marcar_organizar
+        self._ubicar_tirador_menu()
         self._actualizar_botones()
         self._actualizar_titulo()
 
@@ -780,6 +878,7 @@ class App(ctk.CTk):
             self.vista.destroy()
             self.vista = None
             self._marcar_organizar(False)
+            self._ubicar_tirador_menu()
         if self.documento is not None:
             self.documento.al_cambiar_estado = None
             self.documento.cerrar()

@@ -351,6 +351,14 @@ def _flecha_izquierda(p):
     p.flecha(4, 12, math.pi, largo=6)
 
 
+def _chevron_izquierda(p):
+    p.linea([(15, 6), (9, 12), (15, 18)])
+
+
+def _chevron_derecha(p):
+    p.linea([(9, 6), (15, 12), (9, 18)])
+
+
 def _casa(p):
     # techo, paredes y puerta
     p.linea([(3, 10.5), (12, 3), (21, 10.5)])
@@ -401,6 +409,8 @@ _ICONOS = {
     "puntos": _puntos,
     "flecha_derecha": _flecha_derecha,
     "flecha_izquierda": _flecha_izquierda,
+    "chevron_izquierda": _chevron_izquierda,
+    "chevron_derecha": _chevron_derecha,
 }
 
 
