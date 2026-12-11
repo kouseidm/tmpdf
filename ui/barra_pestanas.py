@@ -35,6 +35,7 @@ class _ItemPestana(ctk.CTkFrame):
         icono_cerrar,
         al_seleccionar,
         al_cerrar,
+        al_iniciar_arrastre,
     ) -> None:
         super().__init__(
             master,
@@ -47,6 +48,7 @@ class _ItemPestana(ctk.CTkFrame):
         self._activa = activa
         self._al_seleccionar = al_seleccionar
         self._al_cerrar = al_cerrar
+        self._al_iniciar_arrastre = al_iniciar_arrastre
         self._ruta = ruta
         self._nombre = nombre
         self._modificado = modificado
@@ -162,6 +164,8 @@ class _ItemPestana(ctk.CTkFrame):
 
     def _al_clic(self, _evento=None) -> None:
         self._al_seleccionar(self.tab_id)
+        if _evento is not None:
+            self._al_iniciar_arrastre(self.tab_id, _evento)
 
     def _al_clic_medio(self, _evento=None) -> None:
         self._al_cerrar(self.tab_id)
@@ -192,12 +196,16 @@ class BarraPestanas(ctk.CTkFrame):
         al_seleccionar,
         al_cerrar,
         al_abrir_nuevo,
+        al_reordenar,
+        al_separar,
     ) -> None:
         super().__init__(master, height=ALTO_BARRA, corner_radius=0, fg_color=tema.PESTANA_BARRA)
         self._al_ir_inicio = al_ir_inicio
         self._al_seleccionar = al_seleccionar
         self._al_cerrar = al_cerrar
         self._al_abrir_nuevo = al_abrir_nuevo
+        self._al_reordenar = al_reordenar
+        self._al_separar = al_separar
 
         self._items: dict[int, _ItemPestana] = {}
         self._orden: list[int] = []
@@ -205,6 +213,12 @@ class BarraPestanas(ctk.CTkFrame):
         self._activa_id: int | None = None
         self._trabajo_diseno = None
         self._pendiente_asegurar = False
+        self._arrastre_id: int | None = None
+        self._arrastre_x = 0
+        self._arrastre_y = 0
+        self._arrastre_activo = False
+        self._bind_arrastre_movimiento = None
+        self._bind_arrastre_soltar = None
 
         self.grid_propagate(False)
         self.grid_columnconfigure(0, weight=1)
@@ -371,6 +385,7 @@ class BarraPestanas(ctk.CTkFrame):
                     icono_cerrar=self._icono_cerrar,
                     al_seleccionar=self._al_seleccionar,
                     al_cerrar=self._al_cerrar,
+                    al_iniciar_arrastre=self._iniciar_arrastre,
                 )
                 item._rueda = self._rueda
                 item._touchpad = self._touchpad
@@ -396,6 +411,84 @@ class BarraPestanas(ctk.CTkFrame):
         es_activa = (not self._inicio_activo) and (tab_id == self._activa_id)
         item.actualizar(nombre, ruta, modificado, es_activa)
         self._programar_ajuste()
+
+    def _iniciar_arrastre(self, tab_id: int, evento) -> None:
+        """Inicia un arrastre de pestaña; el movimiento se sigue desde la ventana raíz."""
+        raiz = self.winfo_toplevel()
+        self._finalizar_arrastre_bindings()
+        self._arrastre_id = tab_id
+        self._arrastre_x = evento.x_root
+        self._arrastre_y = evento.y_root
+        self._arrastre_activo = False
+        self._bind_arrastre_movimiento = raiz.bind(
+            "<B1-Motion>", self._al_mover_arrastre, add="+"
+        )
+        self._bind_arrastre_soltar = raiz.bind(
+            "<ButtonRelease-1>", self._al_soltar_arrastre, add="+"
+        )
+
+    def _al_mover_arrastre(self, evento) -> None:
+        tab_id = self._arrastre_id
+        if tab_id is None:
+            return
+        if not self._arrastre_activo:
+            dx = evento.x_root - self._arrastre_x
+            dy = evento.y_root - self._arrastre_y
+            if dx * dx + dy * dy < 64:
+                return
+            self._arrastre_activo = True
+
+        # Reordena mientras el puntero se mueve sobre la tira de pestañas.
+        if not self._esta_sobre_tira(evento.x_root, evento.y_root):
+            return
+        otros = [tid for tid in self._orden if tid != tab_id]
+        indice = sum(
+            1
+            for tid in otros
+            if evento.x_root
+            > self._items[tid].winfo_rootx() + self._items[tid].winfo_width() / 2
+        )
+        actual = self._orden.index(tab_id) if tab_id in self._orden else -1
+        if indice != actual:
+            self._al_reordenar(tab_id, indice)
+
+    def _esta_sobre_tira(self, x_root: int, y_root: int) -> bool:
+        izquierda = self._canvas.winfo_rootx()
+        arriba = self._canvas.winfo_rooty()
+        return (
+            izquierda <= x_root <= izquierda + self._canvas.winfo_width()
+            and arriba <= y_root <= arriba + self._canvas.winfo_height()
+        )
+
+    def _al_soltar_arrastre(self, evento) -> None:
+        tab_id = self._arrastre_id
+        activo = self._arrastre_activo
+        if tab_id is not None and activo and not self._dentro_ventana(evento.x_root, evento.y_root):
+            self._al_separar(tab_id)
+        self._arrastre_id = None
+        self._arrastre_activo = False
+        self._finalizar_arrastre_bindings()
+
+    def _dentro_ventana(self, x_root: int, y_root: int) -> bool:
+        raiz = self.winfo_toplevel()
+        x = raiz.winfo_rootx()
+        y = raiz.winfo_rooty()
+        return x <= x_root < x + raiz.winfo_width() and y <= y_root < y + raiz.winfo_height()
+
+    def _finalizar_arrastre_bindings(self) -> None:
+        raiz = self.winfo_toplevel()
+        if self._bind_arrastre_movimiento:
+            try:
+                raiz.unbind("<B1-Motion>", self._bind_arrastre_movimiento)
+            except tk.TclError:
+                pass
+            self._bind_arrastre_movimiento = None
+        if self._bind_arrastre_soltar:
+            try:
+                raiz.unbind("<ButtonRelease-1>", self._bind_arrastre_soltar)
+            except tk.TclError:
+                pass
+            self._bind_arrastre_soltar = None
 
     # ------------------------------------------------------------ diseño / scroll
 
@@ -507,6 +600,7 @@ class BarraPestanas(ctk.CTkFrame):
         self._desplazar(paso * 1.5)
 
     def destroy(self) -> None:
+        self._finalizar_arrastre_bindings()
         if self._trabajo_diseno is not None:
             try:
                 self.after_cancel(self._trabajo_diseno)

@@ -9,12 +9,17 @@ from ui.rueda import instalar as instalar_rueda
 
 
 def main() -> None:
-    ruta_inicial = sys.argv[1] if len(sys.argv) > 1 else None
-    if enviar_a_instancia_activa(ruta_inicial):
+    argumentos = sys.argv[1:]
+    nueva_ventana = "--new-window" in argumentos
+    rutas = [arg for arg in argumentos if arg != "--new-window"]
+    ruta_inicial = rutas[0] if rutas else None
+    if not nueva_ventana and enviar_a_instancia_activa(ruta_inicial):
         return
 
-    servidor_instancia = ServidorInstancia()
-    servidor_instancia.iniciar()
+    servidor_instancia = None
+    if not nueva_ventana:
+        servidor_instancia = ServidorInstancia()
+        servidor_instancia.iniciar()
 
     ctk.set_appearance_mode(tema.MODO)
     ctk.set_default_color_theme("blue")
@@ -28,7 +33,8 @@ def main() -> None:
     try:
         app.mainloop()
     finally:
-        servidor_instancia.cerrar()
+        if servidor_instancia is not None:
+            servidor_instancia.cerrar()
 
 
 if __name__ == "__main__":

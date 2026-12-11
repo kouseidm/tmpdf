@@ -212,6 +212,26 @@ class TestNavegacionPestanasApp(unittest.TestCase):
         self.assertFalse(guardado)
         mock_err.assert_called_once()
 
+    def test_reordenar_y_separar_pestana(self) -> None:
+        self.app._abrir_ruta(self.pdf1)
+        self.app._abrir_ruta(self.pdf2)
+        self.app._abrir_ruta(self.pdf3)
+        self.app.update()
+
+        ids = [p.id for p in self.app._pestanas]
+        self.app._reordenar_pestana(ids[0], 2)
+        self.assertEqual([p.id for p in self.app._pestanas], [ids[1], ids[2], ids[0]])
+        self.assertEqual(self.app.barra_pestanas._orden, [ids[1], ids[2], ids[0]])
+
+        with patch("ui.app.subprocess.Popen") as lanzar:
+            self.app._separar_pestana(ids[1])
+
+        lanzar.assert_called_once()
+        comando = lanzar.call_args.args[0]
+        self.assertIn("--new-window", comando)
+        self.assertEqual(comando[-1], os.path.abspath(self.pdf2))
+        self.assertNotIn(ids[1], [p.id for p in self.app._pestanas])
+
 
 if __name__ == "__main__":
     unittest.main()

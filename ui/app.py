@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 import tkinter as tk
 import traceback
 from dataclasses import dataclass
@@ -374,6 +376,8 @@ class App(ctk.CTk):
             al_seleccionar=self._activar_pestana,
             al_cerrar=self.cerrar_pestana,
             al_abrir_nuevo=self.abrir_pdf,
+            al_reordenar=self._reordenar_pestana,
+            al_separar=self._separar_pestana,
         )
         self.barra_pestanas.grid(row=0, column=2, sticky="ew")
 
@@ -538,13 +542,64 @@ class App(ctk.CTk):
         self._activar_pestana(self._pestanas[siguiente].id)
         return "break"
 
-    def cerrar_pestana(self, tab_id: int) -> bool:
+    def _reordenar_pestana(self, tab_id: int, indice: int) -> None:
+        """Mueve una pestaña en el orden de documentos abiertos."""
+        actual = next((i for i, p in enumerate(self._pestanas) if p.id == tab_id), None)
+        if actual is None:
+            return
+        indice = max(0, min(indice, len(self._pestanas) - 1))
+        if actual == indice:
+            return
+        pestana = self._pestanas.pop(actual)
+        self._pestanas.insert(indice, pestana)
+        self._sincronizar_barra_pestanas()
+
+    def _separar_pestana(self, tab_id: int) -> None:
+        """Abre el PDF desprendido en una instancia independiente de TmPDF."""
+        pestana = self._obtener_pestana(tab_id)
+        if pestana is None or self._herramienta_ocupada():
+            return
+        if pestana.vista is not None:
+            pestana.vista.confirmar_texto_pendiente()
+        if pestana.documento.modificado:
+            guardar = messagebox.askyesno(
+                TITULO,
+                f"«{pestana.documento.nombre}» tiene cambios sin guardar.\n\n"
+                "Guárdalos antes de abrir esta pestaña en otra ventana?",
+                parent=self,
+            )
+            if not guardar:
+                return
+            if not self._guardar_en_pestana(pestana, None):
+                return
+
+        try:
+            if getattr(sys, "frozen", False):
+                comando = [sys.executable, "--new-window", pestana.documento.ruta]
+            else:
+                script = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "main.py"))
+                comando = [sys.executable, script, "--new-window", pestana.documento.ruta]
+            opciones = {"cwd": os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))}
+            if os.name == "nt":
+                opciones["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.Popen(comando, **opciones)
+        except OSError as error:
+            messagebox.showerror(
+                TITULO,
+                f"No se pudo abrir una ventana nueva:\n\n{error}",
+                parent=self,
+            )
+            return
+
+        self.cerrar_pestana(tab_id, confirmar=False)
+
+    def cerrar_pestana(self, tab_id: int, confirmar: bool = True) -> bool:
         """Cierra la pestaña `tab_id` (pregunta si tiene cambios sin guardar)."""
         pestana = self._obtener_pestana(tab_id)
         if pestana is None:
             return True
 
-        if not self._confirmar_cambios_pestana(pestana):
+        if confirmar and not self._confirmar_cambios_pestana(pestana):
             return False
 
         indice = next((i for i, p in enumerate(self._pestanas) if p.id == tab_id), None)
