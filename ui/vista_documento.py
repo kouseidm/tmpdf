@@ -21,6 +21,7 @@ from core.documento import ErrorPDF
 from core.imagenes import cargar_imagen
 from core.texto import COLORES_TEXTO, FAMILIAS, EstiloTexto
 from ui import graficos, tema
+from ui.fuentes import FAMILIA
 from ui.herramienta_dibujo import HerramientaDibujo
 from ui.herramienta_insertar import HerramientaInsertar
 from ui.herramienta_lectura import HerramientaLectura
@@ -92,7 +93,7 @@ class _Tooltip:
         self._ventana.wm_overrideredirect(True)
         etiqueta = tk.Label(
             self._ventana, text=self.texto, bg=tema.AYUDA_FONDO, fg=tema.AYUDA_TEXTO,
-            padx=8, pady=4, font=("Segoe UI", 9),
+            padx=8, pady=4, font=(FAMILIA, 9),
         )
         etiqueta.pack()
         self._ventana.geometry(
@@ -466,7 +467,7 @@ class _ColumnaPaginas(tk.Canvas):
         if self._numeros:
             ids.append(self.create_text(
                 x0 + ancho / 2, y + alto + ETIQUETA / 2, text=str(i + 1),
-                fill=tema.TEXTO_SUAVE, font=("Segoe UI", 9),
+                fill=tema.TEXTO_SUAVE, font=(FAMILIA, 9),
             ))
         if i in self.seleccion:
             fondo = self.create_rectangle(
@@ -696,7 +697,7 @@ class _ColumnaPaginas(tk.Canvas):
 class VistaDocumento(ctk.CTkFrame):
     """Barra de herramientas + miniaturas + páginas de un PDF abierto."""
 
-    def __init__(self, master, documento, nombre, al_cerrar) -> None:
+    def __init__(self, master, documento, nombre, al_cerrar=None) -> None:
         super().__init__(master, fg_color="transparent")
         self.documento = documento
         self._al_cerrar = al_cerrar
@@ -739,6 +740,21 @@ class VistaDocumento(ctk.CTkFrame):
     def actualizar_nombre(self, nombre) -> None:
         """Cambia el nombre que se ve en la barra (por ejemplo después de Guardar como)."""
         self._etiqueta_nombre.configure(text=self._abreviar(nombre))
+
+    @property
+    def en_organizador(self) -> bool:
+        """True si la vista está mostrando el organizador de páginas."""
+        return self._en_organizador
+
+    def preparar_ocultar(self) -> None:
+        """Confirma textos pendientes y cancela trazos a medias antes de cambiar de pestaña."""
+        self.confirmar_texto_pendiente()
+        dibujo = getattr(self, "dibujo", None)
+        if dibujo is not None:
+            dibujo.cancelar()
+        insertar = getattr(self, "insertar", None)
+        if insertar is not None:
+            insertar.cancelar()
 
     def pagina_actual(self) -> int:
         """Índice (desde 0) de la página que se está viendo."""
@@ -803,8 +819,7 @@ class VistaDocumento(ctk.CTkFrame):
         barra.pack_propagate(False)
 
         # Lo de la derecha se empaqueta primero para que el nombre ceda espacio si falta.
-        self._boton(barra, "Cerrar", self._al_cerrar, 70).pack(side="right", padx=(6, 10))
-        self._boton(barra, "Ajustar", self._ajustar_ancho, 70).pack(side="right", padx=3)
+        self._boton(barra, "Ajustar", self._ajustar_ancho, 70).pack(side="right", padx=(3, 10))
         self._boton(barra, "+", lambda: self._paso_zoom(+1), 32).pack(side="right", padx=3)
         self._etiqueta_zoom = ctk.CTkLabel(
             barra, text="100 %", width=52, text_color=tema.TEXTO, font=ctk.CTkFont(size=13)

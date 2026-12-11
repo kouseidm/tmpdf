@@ -19,6 +19,7 @@ import customtkinter as ctk
 from PIL import Image, ImageTk
 
 from ui import graficos, tema
+from ui.fuentes import FAMILIA
 
 # ---- medidas (en píxeles) ----
 ANCHO = 190          # ancho de cada tarjeta
@@ -190,7 +191,7 @@ class CuadriculaPaginas(tk.Canvas):
             )
             self.create_text(
                 cx, y + ALTO - ALTO_NUMERO / 2 - 2, text=str(i + 1),
-                fill=tema.TEXTO_SUAVE, font=("Segoe UI", 10), tags=(f"numero{i}",),
+                fill=tema.TEXTO_SUAVE, font=(FAMILIA, 10), tags=(f"numero{i}",),
             )
             if i in self._cache:
                 self._crear_item_foto(i)
@@ -471,7 +472,7 @@ class CuadriculaPaginas(tk.Canvas):
         """Globo oscuro con el nombre del botón, centrado en cx y apoyado sobre y_base."""
         t = self.create_text(
             cx, y_base - 12, text=texto, fill=tema.AYUDA_TEXTO,
-            font=("Segoe UI", 10, "bold"), tags="overlay",
+            font=(FAMILIA, 10, "bold"), tags="overlay",
         )
         x0, y0, x1, y1 = self.bbox(t)
         ancho_visible = self.winfo_width()
@@ -726,7 +727,7 @@ class OrganizadorPaginas(ctk.CTkFrame):
         imagen = tk.Label(ventana, bg=tema.FONDO_VISOR, bd=0, cursor="hand2")
         imagen.pack(padx=14, pady=(14, 6))
         pie = tk.Label(
-            ventana, bg=tema.FONDO_VISOR, fg=tema.TEXTO_SUAVE, font=("Segoe UI", 9),
+            ventana, bg=tema.FONDO_VISOR, fg=tema.TEXTO_SUAVE, font=(FAMILIA, 9),
             text="← → cambian de página · Esc o clic para cerrar",
         )
         pie.pack(pady=(0, 10))

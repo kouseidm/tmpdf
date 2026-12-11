@@ -11,6 +11,7 @@ import customtkinter as ctk
 from PIL import Image, ImageTk
 
 from ui import graficos, tema
+from ui.fuentes import FAMILIA
 
 CAJA_ANCHO = 420
 CAJA_ALTO = 240
@@ -78,8 +79,8 @@ def dibujar_en_lienzo(lienzo, titulo: str, detalle: str) -> None:
             .resize((56, 56), Image.Resampling.LANCZOS)
         )
         lienzo._vacio_fuentes = (
-            tkfont.Font(family="Segoe UI", size=13),
-            tkfont.Font(family="Segoe UI", size=10),
+            tkfont.Font(family=FAMILIA, size=13),
+            tkfont.Font(family=FAMILIA, size=10),
         )
     fuente_titulo, fuente_detalle = lienzo._vacio_fuentes
     centro = ancho / 2

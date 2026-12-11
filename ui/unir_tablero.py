@@ -18,6 +18,7 @@ from tkinter import font as tkfont
 from PIL import Image, ImageTk
 
 from ui import graficos, tema, zona_vacia
+from ui.fuentes import FAMILIA
 
 # ---- medidas (en píxeles) ----
 ANCHO = 176          # ancho de cada tarjeta
@@ -63,10 +64,10 @@ class TableroPDF(tk.Canvas):
         self._columnas = 1
         self._ancho_previo = 0
 
-        self._fuente_nombre = tkfont.Font(family="Segoe UI", size=10, weight="bold")
-        self._fuente_detalle = tkfont.Font(family="Segoe UI", size=9)
-        self._fuente_numero = tkfont.Font(family="Segoe UI", size=9, weight="bold")
-        self._fuente_titulo = tkfont.Font(family="Segoe UI", size=13)
+        self._fuente_nombre = tkfont.Font(family=FAMILIA, size=10, weight="bold")
+        self._fuente_detalle = tkfont.Font(family=FAMILIA, size=9)
+        self._fuente_numero = tkfont.Font(family=FAMILIA, size=9, weight="bold")
+        self._fuente_titulo = tkfont.Font(family=FAMILIA, size=13)
 
         self._sobre = (None, False)   # (tarjeta bajo el mouse, mouse sobre su «x»)
         self._pulsada = None          # (indice, x, y) de la tarjeta y del punto donde se presionó

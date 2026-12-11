@@ -10,6 +10,7 @@
 No dibuja páginas ni habla con el PDF: el visor le pasa las funciones.
 """
 from ui import tema
+from ui.fuentes import FAMILIA
 
 UMBRAL_ARRASTRE = 4  # píxeles que hay que mover el mouse para que cuente como arrastre
 TIEMPO_DOBLE_CLIC = 400  # milisegundos entre dos clics para que cuenten como doble clic
@@ -145,7 +146,7 @@ class HerramientaSeleccion:
                 fill="white", outline=tema.ACENTO, width=2, tags="seleccion",
             )
             self.canvas.create_text(
-                x, y, text="↻", fill=tema.ACENTO, font=("Segoe UI Symbol", -15, "bold"),
+                x, y, text="↻", fill=tema.ACENTO, font=(FAMILIA, -15, "bold"),
                 tags="seleccion",
             )
         self.canvas.tag_raise("seleccion")

@@ -81,6 +81,15 @@ CLARO = {
         "excel": ("#16A34A", "#DCFCE7"),
         "imagen": ("#7C3AED", "#EDE9FE"),
     },
+
+    # Barra de pestañas
+    "PESTANA_BARRA": "#F4F6FA",
+    "PESTANA_ACTIVA": "#FFFFFF",
+    "PESTANA_INACTIVA": "#F4F6FA",
+    "PESTANA_HOVER": "#E9ECF2",
+    "PESTANA_BORDE": "#D5DBE5",
+    "PESTANA_CERRAR_HOVER": "#E5E7EB",
+    "PESTANA_INDICADOR": "#3B82F6",
 }
 
 OSCURO = {
@@ -153,6 +162,15 @@ OSCURO = {
         "excel": ("#4ADE80", "#12402A"),
         "imagen": ("#A78BFA", "#2E2457"),
     },
+
+    # Barra de pestañas
+    "PESTANA_BARRA": "#0B0C0D",
+    "PESTANA_ACTIVA": "#101112",
+    "PESTANA_INACTIVA": "#0B0C0D",
+    "PESTANA_HOVER": "#17191A",
+    "PESTANA_BORDE": "#292B2D",
+    "PESTANA_CERRAR_HOVER": "#292B2D",
+    "PESTANA_INDICADOR": "#F0F0F2",
 }
 
 

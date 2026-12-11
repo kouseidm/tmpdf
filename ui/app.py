@@ -1,6 +1,7 @@
 import os
 import tkinter as tk
 import traceback
+from dataclasses import dataclass
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
@@ -10,6 +11,8 @@ from core import ajustes
 from core import imprimir as impresion
 from core.documento import DocumentoPDF, ErrorPDF
 from ui import graficos, tema
+from ui.barra_pestanas import BarraPestanas
+from ui.fuentes import aplicar_fuentes_tk, preparar_customtkinter
 from ui.comprimir_pdf import VistaComprimir
 from ui.convertir_pdf import VistaConvertir
 from ui.dividir_pdf import VistaDividir
@@ -40,6 +43,22 @@ ANCHO_BARRA = 220
 ANCHO_COMPACTO = 64
 
 
+def _clave_ruta(ruta: str) -> str:
+    """Normaliza una ruta para detectar archivos ya abiertos sin distinguir mayúsculas en Windows."""
+    return os.path.normcase(os.path.abspath(ruta))
+
+
+@dataclass
+class _PestanaPDF:
+    """Estado de un PDF abierto en su propia pestaña."""
+
+    id: int
+    ruta_clave: str
+    documento: DocumentoPDF
+    vista: VistaDocumento | None = None
+    estado: dict | None = None
+
+
 class _AyudaCompacta(_Tooltip):
     def __init__(self, widget, texto, activa) -> None:
         super().__init__(widget, texto)
@@ -53,17 +72,24 @@ class _AyudaCompacta(_Tooltip):
 class App(ctk.CTk):
     """Ventana principal de TMPDF."""
 
-    def __init__(self) -> None:
+    def __init__(self, servidor_instancia=None) -> None:
+        preparar_customtkinter()
         super().__init__(fg_color=tema.FONDO)
+        aplicar_fuentes_tk(self)
         self.title(TITULO)
         self.geometry("1100x700")
         self.minsize(1000, 620)
         self._poner_icono_ventana()
 
-        self.documento = None
-        self.vista = None
-        self.vista_unir = None  # pantalla de unir PDF (solo existe mientras está abierta)
-        self.vista_dividir = None  # pantalla de dividir PDF (solo existe mientras está abierta)
+        self._servidor_instancia = servidor_instancia
+        self._pestanas: list[_PestanaPDF] = []
+        self._pestana_activa_id: int | None = None
+        self._siguiente_id_pestana = 1
+        self._modo_vista = "inicio"
+        self._pestana_previa_id: int | None = None
+
+        self.vista_unir = None       # pantalla de unir PDF (solo existe mientras está abierta)
+        self.vista_dividir = None    # pantalla de dividir PDF (solo existe mientras está abierta)
         self.vista_convertir = None  # pantalla de convertir a PDF (solo existe mientras está abierta)
         self.vista_comprimir = None  # pantalla de comprimir PDF (solo existe mientras está abierta)
         self._dialogo_imprimir = None  # ventana de imprimir (solo existe mientras está abierta)
@@ -72,24 +98,60 @@ class App(ctk.CTk):
         self._cambiando_modo = False  # evita doble clic en el botón de modo
         self._menu_compacto = False
         self._tirador_menu = None
+        self._trabajo_instancia = None
 
         self.grid_columnconfigure(2, weight=1)
-        self.grid_rowconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=0)
+        self.grid_rowconfigure(1, weight=1)
 
         self._crear_barra_lateral()
+        self._crear_barra_pestanas()
         self._crear_panel_central()
         self._crear_tirador_menu()
+        self._sincronizar_barra_pestanas()
         self._actualizar_botones()
 
         self.bind("<Control-o>", lambda _evento: self.abrir_pdf())
+        self.bind("<Control-O>", lambda _evento: self.abrir_pdf())
         self.bind("<Control-s>", lambda _evento: self.guardar())
         self.bind("<Control-S>", lambda _evento: self.guardar_como())  # Ctrl + Shift + S
         self.bind("<Control-p>", lambda _evento: self.imprimir())
+        self.bind("<Control-P>", lambda _evento: self.imprimir())
+        self.bind("<Control-w>", lambda _evento: self.cerrar_pdf())
+        self.bind("<Control-W>", lambda _evento: self.cerrar_pdf())
+        self.bind("<Control-F4>", lambda _evento: self.cerrar_pdf())
+        self.bind("<Control-t>", lambda _evento: self.ir_a_inicio())
+        self.bind("<Control-T>", lambda _evento: self.ir_a_inicio())
+        self.bind("<Control-Tab>", lambda _evento: self._cambiar_pestana_relativa(+1))
+        self.bind("<Control-Next>", lambda _evento: self._cambiar_pestana_relativa(+1))
+        self.bind("<Control-Shift-Tab>", lambda _evento: self._cambiar_pestana_relativa(-1))
+        self.bind("<Control-ISO_Left_Tab>", lambda _evento: self._cambiar_pestana_relativa(-1))
+        self.bind("<Control-Prior>", lambda _evento: self._cambiar_pestana_relativa(-1))
         self.bind("<Control-z>", self._atajo_deshacer)
         self.bind("<Control-y>", self._atajo_rehacer)
         self.bind("<Control-Z>", self._atajo_rehacer)  # Ctrl + Shift + Z
         self.protocol("WM_DELETE_WINDOW", self._al_salir)
         self.report_callback_exception = self._error_inesperado
+        self.after(0, self._actualizar_barra_titulo)
+
+        if self._servidor_instancia is not None:
+            self._trabajo_instancia = self.after(150, self._revisar_instancia)
+
+    @property
+    def documento(self) -> DocumentoPDF | None:
+        """Documento visible actualmente (None si se muestra Inicio o una herramienta)."""
+        if self._modo_vista != "pdf":
+            return None
+        pestana = self._obtener_pestana(self._pestana_activa_id)
+        return pestana.documento if pestana is not None else None
+
+    @property
+    def vista(self) -> VistaDocumento | None:
+        """Visor visible actualmente (None si se muestra Inicio o una herramienta)."""
+        if self._modo_vista != "pdf":
+            return None
+        pestana = self._obtener_pestana(self._pestana_activa_id)
+        return pestana.vista if pestana is not None else None
 
     def _poner_icono_ventana(self) -> None:
         """Pone el logotipo como icono de la ventana y de la barra de tareas."""
@@ -112,6 +174,68 @@ class App(ctk.CTk):
         try:
             self.iconbitmap(ruta)
         except Exception:
+            pass
+
+    def _actualizar_barra_titulo(self) -> None:
+        """Sincroniza la barra de título nativa de Windows con el tema de la app."""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+
+            hwnd = ctypes.c_void_p(self.winfo_id())
+            user32 = ctypes.windll.user32
+            user32.GetParent.argtypes = [ctypes.c_void_p]
+            user32.GetParent.restype = ctypes.c_void_p
+            hwnd = user32.GetParent(hwnd) or hwnd
+            oscuro = ctypes.c_int(tema.MODO == "dark")
+            dwmapi = ctypes.windll.dwmapi
+            dwmapi.DwmSetWindowAttribute.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_uint,
+                ctypes.c_void_p,
+                ctypes.c_uint,
+            ]
+            dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+            for atributo in (20, 19):  # Windows 11 y versiones anteriores de Windows 10
+                resultado = dwmapi.DwmSetWindowAttribute(
+                    hwnd,
+                    atributo,
+                    ctypes.byref(oscuro),
+                    ctypes.sizeof(oscuro),
+                )
+                if resultado == 0:
+                    break
+        except Exception:
+            # La barra nativa sigue el tema de Windows si la API no está disponible.
+            pass
+
+    # ------------------------------------------------------------ instancia única
+
+    def _revisar_instancia(self) -> None:
+        if self._trabajo_instancia is not None:
+            try:
+                self.after_cancel(self._trabajo_instancia)
+            except Exception:
+                pass
+            self._trabajo_instancia = None
+        if self._servidor_instancia is None or not self.winfo_exists():
+            return
+        for accion, ruta in self._servidor_instancia.pendientes():
+            self._traer_al_frente()
+            if accion == "abrir" and ruta:
+                self._abrir_ruta(ruta)
+        if self.winfo_exists():
+            self._trabajo_instancia = self.after(150, self._revisar_instancia)
+
+    def _traer_al_frente(self) -> None:
+        try:
+            if self.state() == "iconic":
+                self.state("normal")
+            self.deiconify()
+            self.lift()
+            self.focus_force()
+        except tk.TclError:
             pass
 
     # ------------------------------------------------------------ diseño
@@ -146,11 +270,11 @@ class App(ctk.CTk):
 
     def _crear_barra_lateral(self) -> None:
         barra = ctk.CTkFrame(self, width=ANCHO_BARRA, corner_radius=0, fg_color=tema.BARRA_LATERAL)
-        barra.grid(row=0, column=0, sticky="nsew")
+        barra.grid(row=0, column=0, rowspan=2, sticky="nsew")
         barra.pack_propagate(False)
 
         linea = ctk.CTkFrame(self, width=1, corner_radius=0, fg_color=tema.BARRA_LATERAL_LINEA)
-        linea.grid(row=0, column=1, sticky="ns")
+        linea.grid(row=0, column=1, rowspan=2, sticky="ns")
         self._barra_lateral = barra
         self._linea_lateral = linea
         self._etiquetas_barra = []
@@ -243,6 +367,16 @@ class App(ctk.CTk):
         _AyudaCompacta(boton_inicio, "INICIO", lambda: self._menu_compacto)
         self._aplicar_menu()
 
+    def _crear_barra_pestanas(self) -> None:
+        self.barra_pestanas = BarraPestanas(
+            self,
+            al_ir_inicio=self.ir_a_inicio,
+            al_seleccionar=self._activar_pestana,
+            al_cerrar=self.cerrar_pestana,
+            al_abrir_nuevo=self.abrir_pdf,
+        )
+        self.barra_pestanas.grid(row=0, column=2, sticky="ew")
+
     def _aplicar_menu(self) -> None:
         compacto = self._menu_compacto
         self._barra_lateral.configure(width=ANCHO_COMPACTO if compacto else ANCHO_BARRA)
@@ -294,33 +428,168 @@ class App(ctk.CTk):
         self._aplicar_menu()
         self._ubicar_tirador_menu()
 
-    def ir_a_inicio(self) -> None:
-        """Vuelve a la pantalla de inicio (archivos recientes) desde el visor o una herramienta."""
-        if (
-            self._unir_ocupado() or self._dividir_ocupado()
-            or self._convertir_ocupado() or self._comprimir_ocupado()
-        ):
+    def _crear_panel_central(self) -> None:
+        self.panel = ctk.CTkFrame(
+            self,
+            fg_color=tema.PANEL,
+            border_width=1,
+            border_color=tema.LINEA,
+            corner_radius=14,
+        )
+        self.panel.grid(row=1, column=2, sticky="nsew", padx=40, pady=40)
+
+        self.zona = ZonaInicio(
+            self.panel, self.abrir_pdf, self._abrir_reciente, self._quitar_reciente
+        )
+        self._mostrar_zona()
+
+    # ------------------------------------------------------------ pestañas
+
+    def _obtener_pestana(self, tab_id: int | None) -> _PestanaPDF | None:
+        if tab_id is None:
+            return None
+        for pestana in self._pestanas:
+            if pestana.id == tab_id:
+                return pestana
+        return None
+
+    def _sincronizar_barra_pestanas(self) -> None:
+        if not hasattr(self, "barra_pestanas"):
             return
-        # Cada «cerrar» ya pregunta por cambios sin guardar y vuelve al inicio
-        if self.vista_unir is not None:
-            self.cerrar_unir()
-        elif self.vista_dividir is not None:
-            self.cerrar_dividir()
-        elif self.vista_convertir is not None:
-            self.cerrar_convertir()
-        elif self.vista_comprimir is not None:
-            self.cerrar_comprimir()
-        elif self.documento is not None:
-            self.cerrar_pdf()
+        datos = [
+            (p.id, p.documento.nombre, p.documento.ruta, p.documento.modificado)
+            for p in self._pestanas
+        ]
+        self.barra_pestanas.sincronizar(
+            datos,
+            activa_id=self._pestana_activa_id,
+            inicio_activo=(self._modo_vista == "inicio"),
+        )
+
+    def _ocultar_contenido_actual(self) -> None:
+        """Oculta el visor activo o cierra la herramienta ociosa antes de cambiar de vista."""
+        if self._modo_vista == "pdf":
+            pestana = self._obtener_pestana(self._pestana_activa_id)
+            if pestana is not None and pestana.vista is not None:
+                pestana.vista.preparar_ocultar()
+                pestana.vista.pack_forget()
+            self._marcar_organizar(False)
+        elif self._modo_vista == "inicio":
+            self.zona.place_forget()
+        self._quitar_unir()
+        self._quitar_dividir()
+        self._quitar_convertir()
+        self._quitar_comprimir()
+
+    def _activar_pestana(self, tab_id: int) -> None:
+        """Muestra la pestaña PDF `tab_id` sin cerrar las demás."""
+        if self._herramienta_ocupada():
+            return
+        pestana = self._obtener_pestana(tab_id)
+        if pestana is None:
+            return
+        if (
+            self._modo_vista == "pdf"
+            and self._pestana_activa_id == tab_id
+            and pestana.vista is not None
+        ):
+            pestana.vista.paginas.focus_set()
+            return
+
+        self._ocultar_contenido_actual()
+        self._ocultar_zona()
+        self._modo_vista = "pdf"
+        self._pestana_activa_id = tab_id
+        self._pestana_previa_id = tab_id
+
+        if pestana.vista is None:
+            pestana.vista = VistaDocumento(
+                self.panel,
+                pestana.documento,
+                pestana.documento.nombre,
+                lambda tid=tab_id: self.cerrar_pestana(tid),
+            )
+            pestana.vista.al_cambiar_organizador = self._marcar_organizar
+            if pestana.estado is not None:
+                pestana.vista.restaurar_estado(pestana.estado)
+                pestana.estado = None
+
+        pestana.vista.pack(fill="both", expand=True, padx=12, pady=12)
+        self._marcar_organizar(pestana.vista.en_organizador)
+        self._ubicar_tirador_menu()
+        self._actualizar_botones()
+        self._actualizar_titulo()
+        self._sincronizar_barra_pestanas()
+        pestana.vista.paginas.focus_set()
+
+    def _cambiar_pestana_relativa(self, paso: int) -> str:
+        """Alterna entre pestañas abiertas con Ctrl+Tab / Ctrl+Shift+Tab."""
+        if not self._pestanas or self._herramienta_ocupada():
+            return "break"
+        if self._modo_vista != "pdf" or self._pestana_activa_id is None:
+            indice = 0 if paso > 0 else len(self._pestanas) - 1
+            self._activar_pestana(self._pestanas[indice].id)
+            return "break"
+        actual = next(
+            (i for i, p in enumerate(self._pestanas) if p.id == self._pestana_activa_id),
+            0,
+        )
+        siguiente = (actual + paso) % len(self._pestanas)
+        self._activar_pestana(self._pestanas[siguiente].id)
+        return "break"
+
+    def cerrar_pestana(self, tab_id: int) -> bool:
+        """Cierra la pestaña `tab_id` (pregunta si tiene cambios sin guardar)."""
+        pestana = self._obtener_pestana(tab_id)
+        if pestana is None:
+            return True
+
+        if not self._confirmar_cambios_pestana(pestana):
+            return False
+
+        indice = next((i for i, p in enumerate(self._pestanas) if p.id == tab_id), None)
+        if indice is None:
+            return True
+        estaba_visible = (self._modo_vista == "pdf" and self._pestana_activa_id == tab_id)
+        self._pestanas.pop(indice)
+        if self._pestana_previa_id == tab_id:
+            self._pestana_previa_id = None
+
+        if pestana.vista is not None:
+            pestana.vista.destroy()
+            pestana.vista = None
+        pestana.documento.al_cambiar_estado = None
+        pestana.documento.cerrar()
+
+        if estaba_visible:
+            self._pestana_activa_id = None
+            self._marcar_organizar(False)
+            if self._pestanas:
+                siguiente = self._pestanas[min(indice, len(self._pestanas) - 1)]
+                self._activar_pestana(siguiente.id)
+            else:
+                self.ir_a_inicio()
         else:
-            self.zona.refrescar()  # ya estás en el inicio: vuelve a la lista principal
+            self._sincronizar_barra_pestanas()
+        return True
+
+    def ir_a_inicio(self) -> None:
+        """Muestra la pantalla de inicio (archivos recientes) sin cerrar los PDF abiertos."""
+        if self._herramienta_ocupada():
+            return
+        if self._modo_vista == "inicio":
+            self.zona.refrescar()
+            return
+        self._ocultar_contenido_actual()
+        self._modo_vista = "inicio"
+        self._mostrar_zona()
+        self._actualizar_botones()
+        self._actualizar_titulo()
+        self._sincronizar_barra_pestanas()
 
     def cambiar_modo(self) -> None:
-        """Cambia entre modo claro y oscuro al instante, sin cerrar el PDF abierto."""
-        if (
-            self._unir_ocupado() or self._dividir_ocupado()
-            or self._convertir_ocupado() or self._comprimir_ocupado()
-        ):
+        """Cambia entre modo claro y oscuro al instante, sin cerrar los PDF abiertos."""
+        if self._herramienta_ocupada():
             return
         if self._dialogo_imprimir is not None:
             messagebox.showinfo(TITULO, "Cierra la ventana de imprimir antes de cambiar el modo.", parent=self)
@@ -340,8 +609,6 @@ class App(ctk.CTk):
             self._cambiando_modo = False
 
     def _aplicar_modo_contrario(self) -> None:
-        self._confirmar_escritura()  # un texto a medio escribir se coloca antes de reconstruir
-
         nuevo = "light" if tema.MODO == "dark" else "dark"
         try:
             ajustes.guardar_modo(nuevo)
@@ -352,32 +619,33 @@ class App(ctk.CTk):
                 parent=self,
             )
 
-        # Se recuerda qué había abierto para volver a mostrarlo después
-        herramienta = None
-        for nombre, vista in (
-            ("unir", self.vista_unir), ("dividir", self.vista_dividir),
-            ("convertir", self.vista_convertir), ("comprimir", self.vista_comprimir),
-        ):
-            if vista is not None:
-                herramienta = nombre
-        documento = self.documento
-        estado = self.vista.guardar_estado() if self.vista is not None else None
+        herramienta = (
+            self._modo_vista
+            if self._modo_vista in ("unir", "dividir", "convertir", "comprimir")
+            else None
+        )
+        modo_previo = self._modo_vista
+        activa_previa = self._pestana_activa_id
+        previa_herramienta = self._pestana_previa_id
 
-        # Se quitan las pantallas (el PDF NO se cierra: sigue con sus cambios sin guardar)
+        # Se guarda el estado de cada pestaña y se destruyen solo las vistas (los PDF siguen en memoria)
+        for pestana in self._pestanas:
+            if pestana.vista is not None:
+                pestana.vista.preparar_ocultar()
+                pestana.estado = pestana.vista.guardar_estado()
+                pestana.vista.destroy()
+                pestana.vista = None
+
         self._quitar_unir()
         self._quitar_dividir()
         self._quitar_convertir()
         self._quitar_comprimir()
-        if self.vista is not None:
-            self.vista.destroy()
-            self.vista = None
 
         # Se activan los colores nuevos y se vuelve a construir la interfaz
-        # CustomTkinter recuerda qué widget tenía el foco y se lo devuelve 1 ms después.
-        # Ese widget (el botón pulsado) se destruye abajo, así que se pasa el foco a la ventana.
         self.focus_set()
         tema.aplicar(nuevo)
         ctk.set_appearance_mode(nuevo)
+        self._actualizar_barra_titulo()
         self.configure(fg_color=tema.FONDO)
         for widget in self.winfo_children():
             widget.destroy()
@@ -385,40 +653,29 @@ class App(ctk.CTk):
         self._iconos = {}
         self._tirador_menu = None
         self._crear_barra_lateral()
+        self._crear_barra_pestanas()
         self._crear_panel_central()
         self._crear_tirador_menu()
 
-        if documento is not None:
-            self._mostrar_documento(documento)
-            if estado is not None:
-                self.vista.restaurar_estado(estado)
+        self._pestana_activa_id = activa_previa
+        self._pestana_previa_id = previa_herramienta
+
+        if modo_previo == "pdf" and self._obtener_pestana(activa_previa) is not None:
+            self._modo_vista = "inicio"  # fuerza activación limpia en el nuevo panel
+            self._activar_pestana(activa_previa)
         elif herramienta is not None:
             getattr(self, f"abrir_{herramienta}")()
+            self._pestana_previa_id = previa_herramienta
+        else:
+            self._modo_vista = "inicio"
+            self._sincronizar_barra_pestanas()
         self._actualizar_botones()
         self._actualizar_titulo()
-
-    def _crear_panel_central(self) -> None:
-        self.panel = ctk.CTkFrame(
-            self,
-            fg_color=tema.PANEL,
-            border_width=1,
-            border_color=tema.LINEA,
-            corner_radius=14,
-        )
-        self.panel.grid(row=0, column=2, sticky="nsew", padx=40, pady=40)
-
-        self.zona = ZonaInicio(
-            self.panel, self.abrir_pdf, self._abrir_reciente, self._quitar_reciente
-        )
-        self._mostrar_zona()
 
     # ---------------------------------------------------------- acciones
 
     def abrir_pdf(self) -> None:
-        if (
-            self._unir_ocupado() or self._dividir_ocupado()
-            or self._convertir_ocupado() or self._comprimir_ocupado()
-        ):
+        if self._herramienta_ocupada():
             return
         ruta = filedialog.askopenfilename(
             parent=self,
@@ -429,15 +686,20 @@ class App(ctk.CTk):
             self._abrir_ruta(ruta)
 
     def _abrir_ruta(self, ruta: str) -> None:
-        """Abre el PDF `ruta` en el visor (valida, pregunta por cambios sin guardar y lo muestra)."""
+        """Abre el PDF `ruta` en una pestaña (o enfoca su pestaña si ya estaba abierto)."""
+        if self._herramienta_ocupada():
+            return
         if not self._es_pdf(ruta):
             messagebox.showerror(
                 TITULO, "El archivo seleccionado no parece ser un PDF válido.", parent=self
             )
             return
 
-        # Si el PDF actual tiene cambios sin guardar, se pregunta antes de reemplazarlo.
-        if not self._confirmar_cambios():
+        clave = _clave_ruta(ruta)
+        existente = next((p for p in self._pestanas if p.ruta_clave == clave), None)
+        if existente is not None:
+            self._activar_pestana(existente.id)
+            ajustes.agregar_reciente(ruta)
             return
 
         try:
@@ -446,20 +708,19 @@ class App(ctk.CTk):
             messagebox.showerror(TITULO, str(error), parent=self)
             return
 
-        self._quitar_unir()
-        self._quitar_dividir()
-        self._quitar_convertir()
-        self._quitar_comprimir()
-        self._cerrar_vista()
-        self._mostrar_documento(documento)
+        tab_id = self._siguiente_id_pestana
+        self._siguiente_id_pestana += 1
+        documento.al_cambiar_estado = lambda tid=tab_id: self._al_cambiar_estado_pestana(tid)
+
+        self._pestanas.append(
+            _PestanaPDF(id=tab_id, ruta_clave=clave, documento=documento)
+        )
+        self._activar_pestana(tab_id)
         ajustes.agregar_reciente(ruta)  # solo se registra si se abrió bien
 
     def _abrir_reciente(self, ruta: str) -> None:
         """Abre un PDF de la lista de recientes (mismo camino que "Abrir PDF")."""
-        if (
-            self._unir_ocupado() or self._dividir_ocupado()
-            or self._convertir_ocupado() or self._comprimir_ocupado()
-        ):
+        if self._herramienta_ocupada():
             return
         self._abrir_ruta(ruta)
 
@@ -486,56 +747,45 @@ class App(ctk.CTk):
             corner_radius=14, border_width=1, border_color=tema.LINEA, fg_color=tema.PANEL
         )
 
-    def _mostrar_documento(self, documento) -> None:
-        """Pone `documento` en el visor (también se usa al cambiar de modo claro/oscuro)."""
-        self.documento = documento
-        self.documento.al_cambiar_estado = self._al_cambiar_estado
-        self._ocultar_zona()
-        self.vista = VistaDocumento(
-            self.panel, documento, documento.nombre, self.cerrar_pdf
-        )
-        self.vista.pack(fill="both", expand=True, padx=12, pady=12)
-        self.vista.al_cambiar_organizador = self._marcar_organizar
-        self._ubicar_tirador_menu()
-        self._actualizar_botones()
-        self._actualizar_titulo()
-
     def cerrar_pdf(self) -> None:
-        if not self._confirmar_cambios():
-            return
-        self._cerrar_vista()
-        self._mostrar_zona()
-        self._actualizar_botones()
-        self._actualizar_titulo()
+        """Cierra la pestaña PDF activa actualmente."""
+        if self._modo_vista == "pdf" and self._pestana_activa_id is not None:
+            self.cerrar_pestana(self._pestana_activa_id)
+
+    def _volver_desde_herramienta(self) -> None:
+        """Regresa a la última pestaña PDF abierta o al inicio si no hay ninguna."""
+        if (
+            self._pestana_previa_id is not None
+            and self._obtener_pestana(self._pestana_previa_id) is not None
+        ):
+            self._activar_pestana(self._pestana_previa_id)
+        else:
+            self.ir_a_inicio()
 
     def abrir_unir(self) -> None:
-        """Muestra la pantalla de unir PDF (si hay un PDF abierto, se cierra antes)."""
-        if (
-            self.vista_unir is not None or self._dividir_ocupado()
-            or self._convertir_ocupado() or self._comprimir_ocupado()
-        ):
+        """Muestra la pantalla de unir PDF conservando abiertas las pestañas PDF."""
+        if self.vista_unir is not None or self._herramienta_ocupada():
             return
-        if not self._confirmar_cambios():
-            return
-        self._quitar_dividir()
-        self._quitar_convertir()
-        self._quitar_comprimir()
-        self._cerrar_vista()
+        self._pestana_previa_id = (
+            self._pestana_activa_id if self._modo_vista == "pdf" else None
+        )
+        self._ocultar_contenido_actual()
         self._ocultar_zona()
+        self._modo_vista = "unir"
         self.vista_unir = VistaUnir(self.panel, self.cerrar_unir, self._abrir_ruta)
         self.vista_unir.pack(fill="both", expand=True, padx=12, pady=12)
         self._resaltar_boton("unir", True)
+        self._ubicar_tirador_menu()
         self._actualizar_botones()
         self._actualizar_titulo()
+        self._sincronizar_barra_pestanas()
 
     def cerrar_unir(self) -> None:
-        """Sale de la pantalla de unir y vuelve al inicio."""
+        """Sale de la pantalla de unir y vuelve a la pestaña previa o al inicio."""
         if self.vista_unir is None or self.vista_unir.ocupada:
             return
         self._quitar_unir()
-        self._mostrar_zona()
-        self._actualizar_botones()
-        self._actualizar_titulo()
+        self._volver_desde_herramienta()
 
     def _quitar_unir(self) -> None:
         """Destruye la pantalla de unir (sin mostrar nada en su lugar)."""
@@ -552,34 +802,30 @@ class App(ctk.CTk):
         return False
 
     def abrir_dividir(self) -> None:
-        """Muestra la pantalla de dividir PDF. Si hay un PDF abierto, se cierra y se usa para dividir."""
-        if (
-            self.vista_dividir is not None or self._unir_ocupado()
-            or self._convertir_ocupado() or self._comprimir_ocupado()
-        ):
-            return
-        if not self._confirmar_cambios():
+        """Muestra la pantalla de dividir PDF (si había un PDF activo, lo preselecciona sin cerrarlo)."""
+        if self.vista_dividir is not None or self._herramienta_ocupada():
             return
         ruta = self.documento.ruta if self.documento is not None else None
-        self._quitar_unir()
-        self._quitar_convertir()
-        self._quitar_comprimir()
-        self._cerrar_vista()
+        self._pestana_previa_id = (
+            self._pestana_activa_id if self._modo_vista == "pdf" else None
+        )
+        self._ocultar_contenido_actual()
         self._ocultar_zona()
+        self._modo_vista = "dividir"
         self.vista_dividir = VistaDividir(self.panel, self.cerrar_dividir, self._abrir_ruta, ruta)
         self.vista_dividir.pack(fill="both", expand=True, padx=12, pady=12)
         self._resaltar_boton("dividir", True)
+        self._ubicar_tirador_menu()
         self._actualizar_botones()
         self._actualizar_titulo()
+        self._sincronizar_barra_pestanas()
 
     def cerrar_dividir(self) -> None:
-        """Sale de la pantalla de dividir y vuelve al inicio."""
+        """Sale de la pantalla de dividir y vuelve a la pestaña previa o al inicio."""
         if self.vista_dividir is None or self.vista_dividir.ocupada:
             return
         self._quitar_dividir()
-        self._mostrar_zona()
-        self._actualizar_botones()
-        self._actualizar_titulo()
+        self._volver_desde_herramienta()
 
     def _quitar_dividir(self) -> None:
         """Destruye la pantalla de dividir (sin mostrar nada en su lugar)."""
@@ -596,33 +842,29 @@ class App(ctk.CTk):
         return False
 
     def abrir_convertir(self) -> None:
-        """Muestra la pantalla de convertir a PDF (si hay un PDF abierto, se cierra antes)."""
-        if (
-            self.vista_convertir is not None or self._unir_ocupado()
-            or self._dividir_ocupado() or self._comprimir_ocupado()
-        ):
+        """Muestra la pantalla de convertir a PDF conservando abiertas las pestañas PDF."""
+        if self.vista_convertir is not None or self._herramienta_ocupada():
             return
-        if not self._confirmar_cambios():
-            return
-        self._quitar_unir()
-        self._quitar_dividir()
-        self._quitar_comprimir()
-        self._cerrar_vista()
+        self._pestana_previa_id = (
+            self._pestana_activa_id if self._modo_vista == "pdf" else None
+        )
+        self._ocultar_contenido_actual()
         self._ocultar_zona()
+        self._modo_vista = "convertir"
         self.vista_convertir = VistaConvertir(self.panel, self.cerrar_convertir, self._abrir_ruta)
         self.vista_convertir.pack(fill="both", expand=True, padx=12, pady=12)
         self._resaltar_boton("convertir", True)
+        self._ubicar_tirador_menu()
         self._actualizar_botones()
         self._actualizar_titulo()
+        self._sincronizar_barra_pestanas()
 
     def cerrar_convertir(self) -> None:
-        """Sale de la pantalla de convertir y vuelve al inicio."""
+        """Sale de la pantalla de convertir y vuelve a la pestaña previa o al inicio."""
         if self.vista_convertir is None or self.vista_convertir.ocupada:
             return
         self._quitar_convertir()
-        self._mostrar_zona()
-        self._actualizar_botones()
-        self._actualizar_titulo()
+        self._volver_desde_herramienta()
 
     def _quitar_convertir(self) -> None:
         """Destruye la pantalla de convertir (sin mostrar nada en su lugar)."""
@@ -639,34 +881,30 @@ class App(ctk.CTk):
         return False
 
     def abrir_comprimir(self) -> None:
-        """Muestra la pantalla de comprimir PDF. Si hay un PDF abierto, se cierra y se usa para comprimir."""
-        if (
-            self.vista_comprimir is not None or self._unir_ocupado()
-            or self._dividir_ocupado() or self._convertir_ocupado()
-        ):
-            return
-        if not self._confirmar_cambios():
+        """Muestra la pantalla de comprimir PDF (si había un PDF activo, lo preselecciona sin cerrarlo)."""
+        if self.vista_comprimir is not None or self._herramienta_ocupada():
             return
         ruta = self.documento.ruta if self.documento is not None else None
-        self._quitar_unir()
-        self._quitar_dividir()
-        self._quitar_convertir()
-        self._cerrar_vista()
+        self._pestana_previa_id = (
+            self._pestana_activa_id if self._modo_vista == "pdf" else None
+        )
+        self._ocultar_contenido_actual()
         self._ocultar_zona()
+        self._modo_vista = "comprimir"
         self.vista_comprimir = VistaComprimir(self.panel, self.cerrar_comprimir, self._abrir_ruta, ruta)
         self.vista_comprimir.pack(fill="both", expand=True, padx=12, pady=12)
         self._resaltar_boton("comprimir", True)
+        self._ubicar_tirador_menu()
         self._actualizar_botones()
         self._actualizar_titulo()
+        self._sincronizar_barra_pestanas()
 
     def cerrar_comprimir(self) -> None:
-        """Sale de la pantalla de comprimir y vuelve al inicio."""
+        """Sale de la pantalla de comprimir y vuelve a la pestaña previa o al inicio."""
         if self.vista_comprimir is None or self.vista_comprimir.ocupada:
             return
         self._quitar_comprimir()
-        self._mostrar_zona()
-        self._actualizar_botones()
-        self._actualizar_titulo()
+        self._volver_desde_herramienta()
 
     def _quitar_comprimir(self) -> None:
         """Destruye la pantalla de comprimir (sin mostrar nada en su lugar)."""
@@ -682,57 +920,96 @@ class App(ctk.CTk):
             return True
         return False
 
+    def _herramienta_ocupada(self) -> bool:
+        return (
+            self._unir_ocupado()
+            or self._dividir_ocupado()
+            or self._convertir_ocupado()
+            or self._comprimir_ocupado()
+        )
+
     def guardar(self) -> bool:
-        """Pide confirmación y guarda sobre el mismo archivo."""
-        if self.documento is None:
+        """Pide confirmación y guarda sobre el mismo archivo de la pestaña activa."""
+        pestana = self._obtener_pestana(self._pestana_activa_id) if self._modo_vista == "pdf" else None
+        if pestana is None:
             return False
-        if not self.documento.modificado:
+        return self._guardar_pestana_con_confirmacion(pestana)
+
+    def _guardar_pestana_con_confirmacion(self, pestana: _PestanaPDF) -> bool:
+        if not pestana.documento.modificado:
             messagebox.showinfo(TITULO, "No hay cambios que guardar.", parent=self)
             return True
 
         confirmar = messagebox.askyesno(
             TITULO,
-            f"¿Quieres guardar los cambios en «{self.documento.nombre}»?",
+            f"¿Quieres guardar los cambios en «{pestana.documento.nombre}»?",
             parent=self,
         )
         if not confirmar:
             return False
 
-        return self._guardar_en(None)
+        return self._guardar_en_pestana(pestana, None)
 
     def guardar_como(self) -> bool:
         """Pide un nombre y guarda una copia con él. Devuelve True si se guardó."""
-        if self.documento is None:
+        pestana = self._obtener_pestana(self._pestana_activa_id) if self._modo_vista == "pdf" else None
+        if pestana is None:
             return False
-        self._confirmar_escritura()
+        if pestana.vista is not None:
+            pestana.vista.confirmar_texto_pendiente()
         ruta = filedialog.asksaveasfilename(
             parent=self,
             title="Guardar como",
             defaultextension=".pdf",
-            initialdir=os.path.dirname(self.documento.ruta),
-            initialfile=self.documento.nombre,
+            initialdir=os.path.dirname(pestana.documento.ruta),
+            initialfile=pestana.documento.nombre,
             filetypes=[("Archivos PDF", "*.pdf")],
         )
         if not ruta:
             return False
-        return self._guardar_en(ruta)
+        return self._guardar_en_pestana(pestana, ruta)
 
-    def _guardar_en(self, ruta) -> bool:
+    def _guardar_en_pestana(self, pestana: _PestanaPDF, ruta: str | None) -> bool:
+        if ruta is not None:
+            clave_destino = _clave_ruta(ruta)
+            otra = next(
+                (p for p in self._pestanas if p.id != pestana.id and p.ruta_clave == clave_destino),
+                None,
+            )
+            if otra is not None:
+                messagebox.showerror(
+                    TITULO,
+                    f"«{otra.documento.nombre}» está abierto en otra pestaña.\n"
+                    "Ciérrala antes de sobrescribir ese archivo.",
+                    parent=self,
+                )
+                return False
+        if pestana.vista is not None:
+            pestana.vista.confirmar_texto_pendiente()
         try:
             if ruta is None:
-                self.documento.guardar()
+                pestana.documento.guardar()
             else:
-                self.documento.guardar_como(ruta)
+                pestana.documento.guardar_como(ruta)
         except ErrorPDF as error:
             messagebox.showerror(TITULO, str(error), parent=self)
             return False
-        if self.vista is not None:
-            self.vista.actualizar_nombre(self.documento.nombre)
+
+        pestana.ruta_clave = _clave_ruta(pestana.documento.ruta)
+        if pestana.vista is not None:
+            pestana.vista.actualizar_nombre(pestana.documento.nombre)
+        self.barra_pestanas.actualizar_pestana(
+            pestana.id,
+            pestana.documento.nombre,
+            pestana.documento.ruta,
+            pestana.documento.modificado,
+        )
+        ajustes.agregar_reciente(pestana.documento.ruta)
         self._actualizar_titulo()
         return True
 
     def imprimir(self) -> None:
-        """Abre la ventana de imprimir con el PDF abierto (incluye los cambios sin guardar)."""
+        """Abre la ventana de imprimir con el PDF activo (incluye los cambios sin guardar)."""
         if self.documento is None or self.vista is None or self._dialogo_imprimir is not None:
             return
         if not impresion.disponible():
@@ -783,16 +1060,21 @@ class App(ctk.CTk):
         if not self._escribiendo():
             self.rehacer()
 
-    def _al_cambiar_estado(self) -> None:
-        """El documento cambió: se actualiza el título y los botones Deshacer / Rehacer."""
-        self._actualizar_titulo()
-        if self.vista is not None:
-            self.vista.actualizar_historial()
-
-    def _proximamente(self, nombre: str) -> None:
-        messagebox.showinfo(
-            TITULO, f"«{nombre}» estará disponible en una próxima etapa.", parent=self
+    def _al_cambiar_estado_pestana(self, tab_id: int) -> None:
+        """Un documento cambió: actualiza su pestaña y, si está visible, título e historial."""
+        pestana = self._obtener_pestana(tab_id)
+        if pestana is None:
+            return
+        self.barra_pestanas.actualizar_pestana(
+            pestana.id,
+            pestana.documento.nombre,
+            pestana.documento.ruta,
+            pestana.documento.modificado,
         )
+        if self._modo_vista == "pdf" and tab_id == self._pestana_activa_id:
+            self._actualizar_titulo()
+            if pestana.vista is not None:
+                pestana.vista.actualizar_historial()
 
     def _error_inesperado(self, tipo, valor, traza) -> None:
         """Tkinter solo imprime los errores de los eventos en la terminal; aquí también se muestran."""
@@ -837,68 +1119,78 @@ class App(ctk.CTk):
             )
             if not salir:
                 return
-        if not self._confirmar_cambios():
-            return
+
+        for pestana in list(self._pestanas):
+            if not self._confirmar_cambios_pestana(pestana):
+                return
+
+        if self._trabajo_instancia is not None:
+            try:
+                self.after_cancel(self._trabajo_instancia)
+            except Exception:
+                pass
+            self._trabajo_instancia = None
+        if self._servidor_instancia is not None:
+            self._servidor_instancia.cerrar()
+
         self._quitar_unir()
         self._quitar_dividir()
         self._quitar_convertir()
         self._quitar_comprimir()
         if self._dialogo_imprimir is not None:
             self._dialogo_imprimir.destroy()
-        self._cerrar_vista()
+
+        for pestana in self._pestanas:
+            if pestana.vista is not None:
+                pestana.vista.destroy()
+                pestana.vista = None
+            pestana.documento.al_cambiar_estado = None
+            pestana.documento.cerrar()
+        self._pestanas.clear()
+        self._pestana_activa_id = None
         self.destroy()
 
     # ----------------------------------------------------------- ayudas
 
-    def _confirmar_cambios(self) -> bool:
-        """True si se puede seguir (no había cambios, se guardaron o se descartaron)."""
-        self._confirmar_escritura()
-        if self.documento is None or not self.documento.modificado:
+    def _confirmar_cambios_pestana(self, pestana: _PestanaPDF) -> bool:
+        """True si se puede continuar respecto a `pestana` (sin cambios, guardada o descartada)."""
+        if pestana.vista is not None:
+            pestana.vista.confirmar_texto_pendiente()
+        if not pestana.documento.modificado:
             return True
+        if self._modo_vista != "pdf" or self._pestana_activa_id != pestana.id:
+            self._activar_pestana(pestana.id)
         respuesta = messagebox.askyesnocancel(
             TITULO,
-            f"«{self.documento.nombre}» tiene cambios sin guardar.\n\n"
+            f"«{pestana.documento.nombre}» tiene cambios sin guardar.\n\n"
             "¿Quieres guardarlos antes de continuar?",
             parent=self,
         )
         if respuesta is None:  # Cancelar
             return False
-        if respuesta:  # Sí: guardar
-            return self.guardar()
+        if respuesta:  # Sí: guardar directamente sin doble confirmación
+            return self._guardar_en_pestana(pestana, None)
         return True  # No: descartar
 
     def _confirmar_escritura(self) -> None:
-        """Si hay un texto a medio escribir en el visor, lo coloca en la página antes de seguir."""
+        """Si hay un texto a medio escribir en el visor visible, lo coloca en la página antes de seguir."""
         if self.vista is not None:
             self.vista.confirmar_texto_pendiente()
 
-    def _cerrar_vista(self) -> None:
-        """Destruye la vista actual y cierra el PDF (primero la vista, luego el archivo)."""
-        if self.vista is not None:
-            self.vista.destroy()
-            self.vista = None
-            self._marcar_organizar(False)
-            self._ubicar_tirador_menu()
-        if self.documento is not None:
-            self.documento.al_cambiar_estado = None
-            self.documento.cerrar()
-            self.documento = None
-
     def _actualizar_titulo(self) -> None:
-        if self.documento is None:
-            if self.vista_unir is not None:
-                self.title(f"{TITULO} - Unir PDF")
-            elif self.vista_dividir is not None:
-                self.title(f"{TITULO} - Dividir PDF")
-            elif self.vista_convertir is not None:
-                self.title(f"{TITULO} - Convertir a PDF")
-            elif self.vista_comprimir is not None:
-                self.title(f"{TITULO} - Comprimir PDF")
-            else:
-                self.title(TITULO)
-            return
-        marca = " *" if self.documento.modificado else ""
-        self.title(f"{TITULO} - {self.documento.nombre}{marca}")
+        if self._modo_vista == "unir":
+            self.title(f"{TITULO} - Unir PDF")
+        elif self._modo_vista == "dividir":
+            self.title(f"{TITULO} - Dividir PDF")
+        elif self._modo_vista == "convertir":
+            self.title(f"{TITULO} - Convertir a PDF")
+        elif self._modo_vista == "comprimir":
+            self.title(f"{TITULO} - Comprimir PDF")
+        elif self.documento is not None:
+            marca = " *" if self.documento.modificado else ""
+            self.title(f"{TITULO} - {self.documento.nombre}{marca}")
+        else:
+            self.title(TITULO)
 
     @staticmethod
     def _es_pdf(ruta: str) -> bool:

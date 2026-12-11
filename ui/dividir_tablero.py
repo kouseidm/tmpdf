@@ -19,6 +19,7 @@ from PIL import Image, ImageTk
 
 from core import dividir as nucleo
 from ui import graficos, tema, zona_vacia
+from ui.fuentes import FAMILIA
 
 # ---- medidas (en píxeles) ----
 ANCHO = 148          # ancho de cada tarjeta
@@ -72,10 +73,10 @@ class TableroPaginas(tk.Canvas):
         self._id_dibujo = None
         self._cursor = ""
 
-        self._fuente_numero = tkfont.Font(family="Segoe UI", size=10)
-        self._fuente_insignia = tkfont.Font(family="Segoe UI", size=9, weight="bold")
-        self._fuente_titulo = tkfont.Font(family="Segoe UI", size=13)
-        self._fuente_detalle = tkfont.Font(family="Segoe UI", size=10)
+        self._fuente_numero = tkfont.Font(family=FAMILIA, size=10)
+        self._fuente_insignia = tkfont.Font(family=FAMILIA, size=9, weight="bold")
+        self._fuente_titulo = tkfont.Font(family=FAMILIA, size=13)
+        self._fuente_detalle = tkfont.Font(family=FAMILIA, size=10)
 
         self.bind("<Configure>", lambda _evento: self._programar_dibujo())
         self.bind("<ButtonPress-1>", self._al_presionar)
