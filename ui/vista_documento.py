@@ -5,8 +5,10 @@ cientos de páginas abre rápido y no consume mucha memoria.
 """
 import bisect
 import os
+import queue
 import tkinter as tk
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 
 import customtkinter as ctk
@@ -62,7 +64,8 @@ TAMANOS_TEXTO = (
     "32", "36", "48", "60", "72", "96", "120", "150", "200",
 )
 ANCHO_PANEL_MINIATURAS = 170
-RESERVA_MAX = 8    # páginas ya dibujadas que se guardan por si el usuario vuelve
+CACHE_IMAGENES_MAX_BYTES = 128 * 1024 * 1024  # límite por columna (128 MB)
+UMBRAL_ZOOM_CLIP = 2.0  # por encima se rasteriza solo la región cercana a la vista
 
 
 class _Tooltip:
@@ -148,10 +151,22 @@ class _ColumnaPaginas(tk.Canvas):
         self._ancho_total = 1
         self._ancho_region = 1
         self._ancho_ventana = 0
-        self._items = {}  # indice -> (foto, [ids del lienzo])
-        self._reserva = OrderedDict()
+        self._items = {}  # indice -> (foto, [ids del lienzo], imagen PIL original)
+        self._cache_imagenes = OrderedDict()  # (página, ancho, alto, clip) -> imagen PIL
+        self._cache_imagenes_bytes = 0
+        self._clips_items = {}
         self._congelado = False
         self._barra_v = None
+
+        # Un solo trabajador por lienzo. DocumentoPDF serializa el acceso al
+        # objeto PyMuPDF compartido para evitar operaciones concurrentes inseguras.
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tmpdf-render")
+        self._resultados_render = queue.SimpleQueue()
+        self._pendientes = {}
+        self._tokens_render = {}
+        self._sin_renderizar = set()
+        self._generacion_render = 0
+        self._poll_render_id = None
 
         self.actual = 0
         self.seleccion = set()  # páginas elegidas (solo se usa en las miniaturas)
@@ -191,9 +206,14 @@ class _ColumnaPaginas(tk.Canvas):
     def _slot(self, i) -> int:
         return self._tams[i][1] + (ETIQUETA if self._numeros else 0)
 
-    def definir_tamanos(self, tams) -> None:
-        """Fija el tamaño en píxeles de cada página y reinicia lo dibujado."""
+    def definir_tamanos(self, tams, preservar_cache=False) -> None:
+        """Fija tamaños. En zoom conserva otras escalas; al cambiar páginas invalida."""
         self._congelado = True
+        self._generacion_render += 1
+        for futuro in self._pendientes.values():
+            futuro.cancel()
+        self._pendientes.clear()
+        self._tokens_render.clear()
         self._tams = list(tams)
         self._ys = []
         y = self._margen
@@ -205,7 +225,9 @@ class _ColumnaPaginas(tk.Canvas):
 
         self.delete("all")
         self._items.clear()
-        self._reserva.clear()
+        self._clips_items.clear()
+        if not preservar_cache:
+            self._limpiar_cache_imagenes()
         self._actualizar_region()
 
     def terminar_cambio(self) -> None:
@@ -313,10 +335,11 @@ class _ColumnaPaginas(tk.Canvas):
 
     def refrescar_todo(self) -> None:
         """Vuelve a dibujar todas las páginas (por ejemplo después de deshacer o rehacer)."""
+        self._limpiar_cache_imagenes()
         for i in list(self._items):
-            _foto, ids = self._items.pop(i)
+            _foto, ids, _imagen = self._items.pop(i)
             self.delete(*ids)
-        self._reserva.clear()
+        self._clips_items.clear()
         self._dibujar()
 
     def tamano(self, i):
@@ -331,65 +354,214 @@ class _ColumnaPaginas(tk.Canvas):
     def refrescar(self, i) -> None:
         """Vuelve a dibujar la página `i` (por ejemplo después de marcar texto)."""
         if i in self._items:
-            _foto, ids = self._items.pop(i)
+            _foto, ids, _imagen = self._items.pop(i)
             self.delete(*ids)
-        self._reserva.pop(i, None)
+        self._invalidar_cache_pagina(i)
         self._dibujar()
 
     # ------------------------------------------------------------ dibujo
+
+    def destroy(self):
+        if self._poll_render_id is not None:
+            try:
+                self.after_cancel(self._poll_render_id)
+            except tk.TclError:
+                pass
+            self._poll_render_id = None
+        for futuro in self._pendientes.values():
+            futuro.cancel()
+        self._pendientes.clear()
+        self._tokens_render.clear()
+        self._sin_renderizar.clear()
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        super().destroy()
 
     def _color_borde(self, i):
         if self._resalte and i == self.actual:
             return self._resalte, 2
         return tema.BORDE_PAGINA, 1
 
+    def _clip_visible(self, i):
+        """Región visible de una página en píxeles; None significa página completa."""
+        if self._numeros:
+            return None
+        # Solo merece la pena recortar cuando el zoom principal es elevado.
+        if getattr(self, "_zoom_actual", 1.0) <= UMBRAL_ZOOM_CLIP:
+            return None
+        ancho, alto = self._tams[i]
+        x0 = self._ancho_region / 2 - ancho / 2
+        y0 = self._ys[i]
+        margen = 160
+        izq = max(0, int(self.canvasx(0) - margen - x0))
+        der = min(ancho, int(self.canvasx(self.winfo_width()) + margen - x0))
+        sup = max(0, int(self.canvasy(0) - margen - y0))
+        inf = min(alto, int(self.canvasy(self.winfo_height()) + margen - y0))
+        if der <= izq or inf <= sup:
+            return None
+        # Cuantiza los bordes: pequeños movimientos de rueda no fuerzan otro render.
+        bloque = 128
+        izq = max(0, (izq // bloque) * bloque)
+        sup = max(0, (sup // bloque) * bloque)
+        der = min(ancho, ((der + bloque - 1) // bloque) * bloque)
+        inf = min(alto, ((inf + bloque - 1) // bloque) * bloque)
+        return (izq, sup, der, inf)
+
+    def _cache_key(self, i, ancho, alto, clip):
+        return (i, ancho, alto, clip)
+
+    def _cache_obtener(self, clave):
+        imagen = self._cache_imagenes.pop(clave, None)
+        if imagen is not None:
+            self._cache_imagenes[clave] = imagen
+        return imagen
+
+    def _cache_guardar(self, clave, imagen):
+        anterior = self._cache_imagenes.pop(clave, None)
+        if anterior is not None:
+            self._cache_imagenes_bytes -= anterior.width * anterior.height * 3
+        self._cache_imagenes[clave] = imagen
+        self._cache_imagenes_bytes += imagen.width * imagen.height * 3
+        while self._cache_imagenes and self._cache_imagenes_bytes > CACHE_IMAGENES_MAX_BYTES:
+            _clave, vieja = self._cache_imagenes.popitem(last=False)
+            self._cache_imagenes_bytes -= vieja.width * vieja.height * 3
+
+    def _invalidar_cache_pagina(self, indice):
+        for clave in [k for k in self._cache_imagenes if k[0] == indice]:
+            imagen = self._cache_imagenes.pop(clave)
+            self._cache_imagenes_bytes -= imagen.width * imagen.height * 3
+
+    def _limpiar_cache_imagenes(self):
+        self._cache_imagenes.clear()
+        self._cache_imagenes_bytes = 0
+
     def _crear(self, i) -> None:
         ancho, alto = self._tams[i]
         y = self._ys[i]
         x0 = self._ancho_region / 2 - ancho / 2
-
-        foto = self._reserva.pop(i, None)
-        if foto is None:
-            foto = ImageTk.PhotoImage(self._renderizar(i, ancho, alto))
+        clip = self._clip_visible(i)
+        clave = self._cache_key(i, ancho, alto, clip)
+        imagen = self._cache_obtener(clave)
+        if imagen is None:
+            if i in self._sin_renderizar:
+                imagen = None
+        pendiente = imagen is None
+        if pendiente:
+            if clip is None:
+                imagen = Image.new("RGB", (ancho, alto), "white")
+            else:
+                imagen = Image.new("RGB", (clip[2] - clip[0], clip[3] - clip[1]), "white")
+        elif clip is None and imagen.size != (ancho, alto):
+            imagen = imagen.resize((ancho, alto), Image.Resampling.LANCZOS)
+        foto = ImageTk.PhotoImage(imagen)
+        px = clip[0] if clip else 0
+        py = clip[1] if clip else 0
 
         color, grosor = self._color_borde(i)
         ids = [
-            self.create_image(x0, y, image=foto, anchor="nw"),
+            self.create_image(x0 + px, y + py, image=foto, anchor="nw"),
             self.create_rectangle(
                 x0 - 1, y - 1, x0 + ancho, y + alto, outline=color, width=grosor
             ),
         ]
         if self._numeros:
-            ids.append(
-                self.create_text(
-                    x0 + ancho / 2,
-                    y + alto + ETIQUETA / 2,
-                    text=str(i + 1),
-                    fill=tema.TEXTO_SUAVE,
-                    font=("Segoe UI", 9),
-                )
-            )
-        if i in self.seleccion:  # fondo de color detrás de la miniatura elegida
+            ids.append(self.create_text(
+                x0 + ancho / 2, y + alto + ETIQUETA / 2, text=str(i + 1),
+                fill=tema.TEXTO_SUAVE, font=("Segoe UI", 9),
+            ))
+        if i in self.seleccion:
             fondo = self.create_rectangle(
                 x0 - 7, y - 5, x0 + ancho + 7, y + alto + ETIQUETA,
                 fill=tema.ACENTO_SUAVE, outline=tema.ACENTO,
             )
             self.tag_lower(fondo)
             ids.append(fondo)
-        self._items[i] = (foto, ids)
+        self._items[i] = (foto, ids, imagen)
+        self._clips_items[i] = clip
+        if pendiente:
+            self._solicitar_render(i, ancho, alto, clip)
+
+    def _solicitar_render(self, indice, ancho, alto, clip=None) -> None:
+        if indice in self._pendientes or indice not in self._items:
+            return
+        generacion = self._generacion_render
+        token = object()
+        self._tokens_render[indice] = token
+        renderizar = self._renderizar
+
+        def trabajo():
+            try:
+                imagen = renderizar(indice, ancho, alto, clip)
+                if not isinstance(imagen, Image.Image):
+                    raise TypeError("El renderizador no devolvió una imagen PIL")
+                esperado = (clip[2] - clip[0], clip[3] - clip[1]) if clip else (ancho, alto)
+                if imagen.size != esperado:
+                    imagen = imagen.resize(esperado, Image.Resampling.LANCZOS)
+                return imagen, None
+            except Exception as error:
+                return None, error
+
+        futuro = self._executor.submit(trabajo)
+        self._pendientes[indice] = futuro
+
+        def terminado(resultado):
+            try:
+                imagen, error = resultado.result()
+            except Exception:
+                imagen = None
+            self._resultados_render.put((generacion, indice, token, imagen, clip))
+
+        futuro.add_done_callback(terminado)
+        if self._poll_render_id is None:
+            self._programar_poll_render()
+
+    def _programar_poll_render(self):
+        if self._poll_render_id is None:
+            try:
+                self._poll_render_id = self.after(25, self._procesar_resultados_render)
+            except tk.TclError:
+                self._poll_render_id = None
+
+    def _procesar_resultados_render(self):
+        self._poll_render_id = None
+        while True:
+            try:
+                generacion, indice, token, imagen, clip = self._resultados_render.get_nowait()
+            except queue.Empty:
+                break
+            if self._tokens_render.get(indice) is not token:
+                continue
+            self._tokens_render.pop(indice, None)
+            self._pendientes.pop(indice, None)
+            if imagen is None or generacion != self._generacion_render or indice not in self._items:
+                continue
+            if self._clips_items.get(indice) != clip:
+                continue
+            try:
+                _foto_anterior, ids, _imagen_anterior = self._items[indice]
+                foto = ImageTk.PhotoImage(imagen)
+                self.coords(ids[0], self._ancho_region / 2 - self._tams[indice][0] / 2 + (clip[0] if clip else 0), self._ys[indice] + (clip[1] if clip else 0))
+                self.itemconfigure(ids[0], image=foto)
+                self._items[indice] = (foto, ids, imagen)
+                self._cache_guardar(self._cache_key(indice, *self._tams[indice], clip), imagen)
+                self._sin_renderizar.discard(indice)
+            except tk.TclError:
+                continue
+        if self._pendientes:
+            self._programar_poll_render()
 
     def _quitar(self, i) -> None:
-        foto, ids = self._items.pop(i)
+        _foto, ids, imagen = self._items.pop(i)
         self.delete(*ids)
-        self._reserva[i] = foto
-        while len(self._reserva) > RESERVA_MAX:
-            self._reserva.popitem(last=False)
+        clip = self._clips_items.pop(i, None)
+        # Reingresa al LRU para que volver a esta zona no exija rasterizarla otra vez.
+        if i not in self._pendientes and imagen is not None:
+            self._cache_guardar(self._cache_key(i, *self._tams[i], clip), imagen)
 
     def _dibujar(self) -> None:
         if self._congelado or not self._tams:
             return
         alto = max(self.winfo_height(), 1)
-        extra = max(alto // 2, 200)
+        extra = 80 if getattr(self, "_zoom_actual", 1.0) > UMBRAL_ZOOM_CLIP and not self._numeros else max(alto // 2, 200)
         arriba = self.canvasy(0) - extra
         abajo = self.canvasy(alto) + extra
 
@@ -401,9 +573,23 @@ class _ColumnaPaginas(tk.Canvas):
             i += 1
 
         conjunto = set(visibles)
+        # Cancela trabajos que ya no aportan: el callback de un render en curso
+        # será ignorado mediante su token aunque el hilo no pueda interrumpirse.
+        for k in list(self._pendientes):
+            if k not in conjunto:
+                self._tokens_render.pop(k, None)
+                self._sin_renderizar.add(k)
+                futuro = self._pendientes.pop(k)
+                futuro.cancel()
         for k in [k for k in self._items if k not in conjunto]:
             self._quitar(k)
         for k in visibles:
+            if k in self._items and self._clips_items.get(k) != self._clip_visible(k):
+                self._tokens_render.pop(k, None)
+                futuro = self._pendientes.pop(k, None)
+                if futuro is not None:
+                    futuro.cancel()
+                self._quitar(k)
             if k not in self._items:
                 self._crear(k)
         self.tag_raise("seleccion")  # el recuadro de selección debe quedar sobre las páginas
@@ -419,14 +605,54 @@ class _ColumnaPaginas(tk.Canvas):
                 color, grosor = self._color_borde(k)
                 self.itemconfigure(self._items[k][1][1], outline=color, width=grosor)
 
+    def _escalar_previsualizacion(self, factor: float) -> None:
+        """Escala rápidamente las páginas ya renderizadas durante el arrastre."""
+        if not self._tams or factor <= 0 or abs(factor - 1.0) < 0.015:
+            return
+        ancla = self.ancla()
+        self._tams = [
+            (max(1, round(w * factor)), max(1, round(h * factor)))
+            for w, h in self._tams
+        ]
+        self._ys = []
+        y = self._margen
+        for i in range(len(self._tams)):
+            self._ys.append(y)
+            y += self._slot(i) + self._sep
+        self._alto_total = max(1, y - self._sep + self._margen)
+
+        def escalar(imagen):
+            nuevo_tam = (max(1, round(imagen.width * factor)), max(1, round(imagen.height * factor)))
+            return imagen.resize(nuevo_tam, Image.Resampling.BILINEAR)
+
+        for i, (foto, ids, imagen) in list(self._items.items()):
+            nueva = escalar(imagen)
+            nueva_foto = ImageTk.PhotoImage(nueva)
+            self.itemconfigure(ids[0], image=nueva_foto)
+            self._items[i] = (nueva_foto, ids, nueva)
+        self._actualizar_region()
+        self.restaurar_ancla(*ancla)
+        for i, (foto, ids, _imagen) in list(self._items.items()):
+            x0 = self._ancho_region / 2 - self._tams[i][0] / 2
+            y0 = self._ys[i]
+            ancho, alto = self._tams[i]
+            self.coords(ids[0], x0, y0)
+            self.coords(ids[1], x0 - 1, y0 - 1, x0 + ancho, y0 + alto)
+            if self._numeros and len(ids) > 2:
+                self.coords(ids[2], x0 + ancho / 2, y0 + alto + ETIQUETA / 2)
+            if i in self.seleccion and len(ids) > 3:
+                self.coords(ids[3], x0 - 7, y0 - 5, x0 + ancho + 7, y0 + alto + ETIQUETA)
+
     # ----------------------------------------------------------- eventos
 
     def _al_configurar(self, evento) -> None:
         if evento.width != self._ancho_ventana:
+            anterior = self._ancho_ventana
             self._ancho_ventana = evento.width
             self._actualizar_region()
-            for k in list(self._items):  # las posiciones horizontales cambiaron
-                self._quitar(k)
+            if anterior > 1 and self._tams:
+                # Mantiene una vista provisional fluida sin volver a consultar el PDF.
+                self._escalar_previsualizacion(evento.width / anterior)
             if self.al_redimensionar:
                 self.al_redimensionar()
         self._dibujar()
@@ -482,6 +708,7 @@ class VistaDocumento(ctk.CTkFrame):
         self._listo = False
         self._editando_pagina = False
         self._trabajos = {}
+        self._redibujado_pendiente = False
         self.organizador = None      # la pestaña de organizar páginas (se crea la primera vez que se abre)
         self._en_organizador = False
         self._miniaturas_ocultas = False
@@ -499,6 +726,7 @@ class VistaDocumento(ctk.CTkFrame):
 
         self.miniaturas.definir_tamanos(self._tams_miniaturas())
         self.miniaturas.terminar_cambio()
+        self.paginas._zoom_actual = self.zoom
         self.paginas.definir_tamanos(self._tams_principal())
         self.paginas.terminar_cambio()
         self._actualizar_indicadores()
@@ -1712,16 +1940,21 @@ class VistaDocumento(ctk.CTkFrame):
 
     # ---------------------------------------------------------- renderizado
 
-    def _imagen(self, indice, escala, ancho, alto) -> Image.Image:
+    def _imagen(self, indice, escala, ancho, alto, clip=None) -> Image.Image:
         try:
-            return self.documento.renderizar(indice, escala)
+            clip_pts = None
+            if clip is not None:
+                clip_pts = tuple(v / escala for v in clip)
+            return self.documento.renderizar(indice, escala, clip=clip_pts)
         except Exception:
-            return Image.new("RGB", (ancho, alto), "white")  # página ilegible: en blanco
+            dimensiones = (clip[2] - clip[0], clip[3] - clip[1]) if clip else (ancho, alto)
+            return Image.new("RGB", dimensiones, "white")
 
-    def _renderizar_pagina(self, indice, ancho, alto):
-        return self._imagen(indice, self.zoom * PX_POR_PUNTO, ancho, alto)
+    def _renderizar_pagina(self, indice, ancho, alto, clip=None):
+        # El zoom se captura en el trabajo mediante la escala actual al encolarlo.
+        return self._imagen(indice, self.zoom * PX_POR_PUNTO, ancho, alto, clip)
 
-    def _renderizar_miniatura(self, indice, ancho, alto):
+    def _renderizar_miniatura(self, indice, ancho, alto, clip=None):
         return self._imagen(indice, ancho / self._tam_pts[indice][0], ancho, alto)
 
     def _tams_principal(self):
@@ -1763,20 +1996,33 @@ class VistaDocumento(ctk.CTkFrame):
 
         pagina, fraccion = self.paginas.ancla()
         self.zoom = nuevo
-        self.paginas.definir_tamanos(self._tams_principal())
+        self.paginas._zoom_actual = nuevo
+        self.paginas.definir_tamanos(self._tams_principal(), preservar_cache=True)
         self.paginas.restaurar_ancla(pagina, fraccion)
         self.paginas.centrar_horizontal()
         self.paginas.terminar_cambio()
-        self.seleccion.redibujar()
-        self.lectura.redibujar()
+        self._programar_redibujado_superposiciones()
         self._actualizar_indicadores()
 
+    def _programar_redibujado_superposiciones(self) -> None:
+        """Agrupa la actualización de selección y lectura en un único ciclo Tk."""
+        if self._redibujado_pendiente:
+            return
+        self._redibujado_pendiente = True
+
+        def actualizar():
+            self._redibujado_pendiente = False
+            if not self.winfo_exists():
+                return
+            self.seleccion.redibujar()
+            self.lectura.redibujar()
+
+        self.after_idle(actualizar)
+
     def _al_redimensionar(self) -> None:
-        self.confirmar_texto_pendiente()
-        self.seleccion.redibujar()
-        self.lectura.redibujar()
         if self.paginas.winfo_width() < 60:
             return
+        self._programar_redibujado_superposiciones()
         if not self._listo:
             self._listo = True
             ajustado = self._zoom_ajustado()
@@ -1786,8 +2032,12 @@ class VistaDocumento(ctk.CTkFrame):
         elif self._ajuste:
             previo = self._trabajos.pop("ajuste", None)
             if previo:
-                self.after_cancel(previo)
-            self._trabajos["ajuste"] = self.after(120, self._ajustar_ancho)
+                try:
+                    self.after_cancel(previo)
+                except tk.TclError:
+                    pass
+            # Espera a que termine el gesto completo de redimensionamiento.
+            self._trabajos["ajuste"] = self.after(240, self._ajustar_ancho)
 
     # ------------------------------------------------------------ páginas
 
@@ -1827,4 +2077,10 @@ class VistaDocumento(ctk.CTkFrame):
             except Exception:
                 pass
         self._trabajos.clear()
+        for lienzo in (getattr(self, "paginas", None), getattr(self, "miniaturas", None)):
+            if lienzo is not None:
+                try:
+                    lienzo.destroy()
+                except tk.TclError:
+                    pass
         super().destroy()

@@ -14,6 +14,8 @@ páginas y la interfaz solo redibuja esas. Si cambió la estructura (rotar,
 eliminar, mover páginas), se recalcula todo.
 """
 import os
+import threading
+from functools import wraps
 
 try:
     import pymupdf as fitz  # nombre nuevo (PyMuPDF >= 1.24.3)
@@ -39,6 +41,9 @@ class DocumentoPDF:
         self.modificado = False
         self.al_cambiar_estado = None  # función sin argumentos; la interfaz la usa para el título y los botones
         self._doc = None
+        # El renderizado en segundo plano y las ediciones comparten el documento.
+        # RLock permite llamadas internas anidadas sin bloquearse a sí mismas.
+        self._render_lock = threading.RLock()
 
         # Historial: copias del PDF (en bytes) antes de cada cambio.
         self._pila_deshacer = []
@@ -95,13 +100,22 @@ class DocumentoPDF:
         """(ancho, alto) de la página en puntos. `indice` empieza en 0."""
         return self._tamanos[indice]
 
-    def renderizar(self, indice: int, escala: float) -> Image.Image:
-        """Dibuja la página como imagen. `escala` = píxeles por punto."""
+    def renderizar(self, indice: int, escala: float, clip=None) -> Image.Image:
+        """Dibuja una página o una región. `clip` usa coordenadas PDF (puntos)."""
         if self._doc is None:
             raise ErrorPDF("El documento ya está cerrado.")
         pagina = self._doc[indice]
-        pix = pagina.get_pixmap(matrix=fitz.Matrix(escala, escala), alpha=False)
-        return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        pix = pagina.get_pixmap(
+            matrix=fitz.Matrix(escala, escala),
+            colorspace=fitz.csRGB,
+            alpha=False,
+            clip=fitz.Rect(*clip) if clip is not None else None,
+        )
+        # samples_mv evita crear una segunda copia completa de los píxeles.
+        # La vista de memoria mantiene vivo el búfer del Pixmap mientras PIL lo usa.
+        return Image.frombuffer(
+            "RGB", (pix.width, pix.height), pix.samples_mv, "raw", "RGB", 0, 1
+        )
 
     # ---------------------------------------------------------- historial
 
@@ -529,3 +543,22 @@ class DocumentoPDF:
         if self._doc is not None:
             self._doc.close()
             self._doc = None
+
+
+# PyMuPDF no permite operaciones concurrentes sobre un mismo Document.
+# Serializamos todos los métodos de instancia: el hilo de renderizado puede
+# trabajar sin competir con ediciones, guardados, lecturas o cierre del PDF.
+def _serializar_acceso_documento(metodo):
+    @wraps(metodo)
+    def protegido(self, *args, **kwargs):
+        with self._render_lock:
+            return metodo(self, *args, **kwargs)
+    return protegido
+
+for _nombre, _metodo in list(DocumentoPDF.__dict__.items()):
+    if (
+        _nombre != "__init__"
+        and callable(_metodo)
+        and not isinstance(_metodo, (staticmethod, classmethod))
+    ):
+        setattr(DocumentoPDF, _nombre, _serializar_acceso_documento(_metodo))
